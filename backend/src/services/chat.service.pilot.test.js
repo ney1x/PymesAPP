@@ -1078,11 +1078,6 @@ test('el total por periodo coincide con la suma de las ventas registradas', asyn
   assert.equal(total.ingresos, Math.round(ventas.reduce((s, v) => s + v.total, 0)));
 });
 
-test('un usuario sin permiso para ver ventas no recibe un total en cero', async () => {
-  const [r] = await preguntarSinLLM(['cuanto vendi hoy'], { id: -1, rol: 'COMERCIANTE' });
-  assert.match(r, /no tienes permiso/i);
-});
-
 test('ventas de un producto respetan el periodo pedido', async () => {
   const [hoy, treinta] = await preguntarSinLLM(['cuanto vendi de gaseosa hoy', 'cuanto vendi de gaseosa']);
   assert.match(hoy, /^(Hoy se vendieron .*Gaseosa|No hay ventas registradas de Gaseosa.* hoy\.)/);
@@ -1152,4 +1147,182 @@ test('una tool sin parametros acepta argumentos vacios o nulos', async () => {
     const r = await chatService._ejecutarTool({ function: { name: 'alertas_stock', arguments: args } }, TEST_USER);
     assert.equal(r.success, true, JSON.stringify(args));
   }
+});
+
+// --- PERMISOS: el asistente respeta la misma matriz de roles que las pantallas ---
+const prisma = require('../lib/prisma');
+const EMPLEADO = { id: -5, rol: 'COMERCIANTE' };
+const SIN_PERMISO = 'Tu rol no tiene permiso para ver esa información.';
+
+// Ejecuta `fn` como un empleado con esos roles (uno por PYME) sin escribir en
+// la base: solo se simulan sus membresías; productos y ventas son los del seed.
+async function comoEmpleado(roles, fn) {
+  const { id: pymeSeed } = await prisma.pyme.findFirst({ where: { userId: TEST_USER.id } });
+  const membresias = roles.map((rol, i) => ({
+    pymeId: i === 0 ? pymeSeed : -100 - i, sedeId: null, rol, rolesExtra: [],
+  }));
+  const original = prisma.pyme_membresia.findMany;
+  prisma.pyme_membresia.findMany = async () => membresias;
+  try {
+    return await fn(pymeSeed);
+  } finally {
+    prisma.pyme_membresia.findMany = original;
+  }
+}
+
+test('PERMISOS: un VENDEDOR no ve márgenes, utilidad ni resumen financiero', async () => {
+  await comoEmpleado(['VENDEDOR'], async () => {
+    for (const mensaje of [
+      'cual es el producto mas rentable', 'cual es el producto menos rentable',
+      'cuanto gane este mes', 'cuanto gaste este mes', 'resumen del negocio',
+    ]) {
+      const [r] = await preguntarSinLLM([mensaje], EMPLEADO);
+      assert.equal(r, SIN_PERMISO, mensaje);
+    }
+  });
+});
+
+test('PERMISOS: tampoco los ve si la consulta la elige el modelo', async () => {
+  const originalLLM = chatService.llm;
+  try {
+    await comoEmpleado(['VENDEDOR'], async () => {
+      for (const tool of ['producto_mas_rentable', 'producto_menos_rentable', 'resumen_dashboard', 'resumen_contabilidad']) {
+        chatService.llm = makeMockLLM({ 'cuales son mis ganancias': toolCall(tool, {}) });
+        chatService.limpiarHistorial(EMPLEADO.id);
+        assert.equal(await chatService.procesarMensaje(EMPLEADO, 'cuales son mis ganancias'), SIN_PERMISO, tool);
+      }
+    });
+  } finally {
+    chatService.llm = originalLLM;
+    chatService.limpiarHistorial(EMPLEADO.id);
+  }
+});
+
+test('PERMISOS: ventas solo para roles con verVentas', async () => {
+  const mensajes = ['cuanto vendi hoy', 'cuanto he vendido de gaseosa', 'cual es el producto mas vendido'];
+  await comoEmpleado(['INVENTARIO'], async () => {
+    for (const mensaje of mensajes) {
+      const [r] = await preguntarSinLLM([mensaje], EMPLEADO);
+      assert.equal(r, SIN_PERMISO, mensaje);
+    }
+  });
+  await comoEmpleado(['VENDEDOR'], async () => {
+    for (const mensaje of mensajes) {
+      const [r] = await preguntarSinLLM([mensaje], EMPLEADO);
+      assert.notEqual(r, SIN_PERMISO, mensaje);
+    }
+  });
+});
+
+test('PERMISOS: un ANALISTA y el dueño siguen viendo la información financiera', async () => {
+  const mensajes = ['cual es el producto mas rentable', 'cuanto gane este mes', 'resumen del negocio'];
+  const esperado = [/margen de \$/, /utilidad neta \$/, /ingresos \$\d+, margen bruto \$/];
+  const verificar = async (user) => {
+    for (const [i, mensaje] of mensajes.entries()) {
+      const [r] = await preguntarSinLLM([mensaje], user);
+      assert.match(r, esperado[i], mensaje);
+    }
+  };
+  await comoEmpleado(['ANALISTA'], () => verificar(EMPLEADO));
+  await verificar(TEST_USER);
+});
+
+test('PERMISOS: con varias PYMES solo se suman aquellas donde el rol lo permite', async () => {
+  const original = prisma.venta.findMany;
+  const consultas = [];
+  await comoEmpleado(['ANALISTA', 'VENDEDOR'], async (pymeSeed) => {
+    prisma.venta.findMany = async (args) => { consultas.push(args.where); return []; };
+    try {
+      await preguntarSinLLM(['cual es el producto mas rentable'], EMPLEADO);
+      assert.deepEqual(consultas[0].pymeId, { in: [pymeSeed] });
+      await preguntarSinLLM(['cual es el producto mas vendido'], EMPLEADO);
+      assert.deepEqual(consultas[1].pymeId, { in: [pymeSeed, -101] });
+    } finally {
+      prisma.venta.findMany = original;
+    }
+  });
+});
+
+test('PERMISOS: el resumen omite los montos si falta el permiso en alguna PYME', async () => {
+  await comoEmpleado(['ANALISTA', 'VENDEDOR'], async () => {
+    const [r] = await preguntarSinLLM(['resumen del negocio'], EMPLEADO);
+    assert.doesNotMatch(r, /undefined|NaN|\$/);
+    assert.match(r, /unidades vendidas/);
+  });
+});
+
+test('PERMISOS: la ficha de producto omite costo y margen si el rol no los ve', async () => {
+  const originalLLM = chatService.llm;
+  chatService.llm = makeMockLLM({ 'ficha de gaseosa': toolCall('info_producto', { producto: 'gaseosa' }) });
+  try {
+    await comoEmpleado(['VENDEDOR'], async () => {
+      const r = await chatService.procesarMensaje(EMPLEADO, 'ficha de gaseosa');
+      assert.match(r, /precio \$\d+/);
+      assert.doesNotMatch(r, /undefined|NaN|null|costo|margen/);
+    });
+    const dueno = await chatService.procesarMensaje(TEST_USER, 'ficha de gaseosa');
+    assert.match(dueno, /costo \$\d+, margen \$\d+/);
+  } finally {
+    chatService.llm = originalLLM;
+    chatService.limpiarHistorial(EMPLEADO.id);
+    chatService.limpiarHistorial(TEST_USER.id);
+  }
+});
+
+test('PERMISOS: un comerciante que aún no tiene PYME no recibe un aviso de permisos', async () => {
+  const nuevo = { id: -1, rol: 'COMERCIANTE' };
+  const [hoy, rentable] = await preguntarSinLLM(['cuanto vendi hoy', 'cual es el producto mas rentable'], nuevo);
+  assert.equal(hoy, 'Hoy no hay ventas registradas.');
+  assert.match(rentable, /No hay ventas registradas/);
+});
+
+const ERROR_GENERICO = 'No pude obtener esa información en este momento. Inténtalo de nuevo.';
+
+test('ERRORES: un fallo interno provocado por el modelo no muestra detalles técnicos', async () => {
+  const originalLLM = chatService.llm;
+  try {
+    for (const llamada of [
+      toolCall('producto_mas_vendido', { dias: 1e12 }),
+      toolCall('consultar_stock', { producto: { a: 1 } }),
+      toolCall('constructor', {}),
+      toolCall('__proto__', {}),
+      toolCall('herramienta_inventada', {}),
+    ]) {
+      chatService.llm = makeMockLLM({ 'cuales son mis ganancias': llamada });
+      chatService.limpiarHistorial(TEST_USER.id);
+      const r = await chatService.procesarMensaje(TEST_USER, 'cuales son mis ganancias');
+      assert.equal(r, ERROR_GENERICO, llamada.toolCalls[0].function.name);
+    }
+  } finally {
+    chatService.llm = originalLLM;
+    chatService.limpiarHistorial(TEST_USER.id);
+  }
+});
+
+test('ERRORES: un fallo de base de datos en una consulta directa responde con el mensaje genérico', async () => {
+  const original = prisma.venta.findMany;
+  prisma.venta.findMany = async () => { throw new Error('Invalid prisma invocation: tabla venta'); };
+  try {
+    const [vendido, hoy] = await preguntarSinLLM(['cual es el producto mas vendido', 'cuanto vendi hoy']);
+    assert.equal(vendido, ERROR_GENERICO);
+    assert.equal(hoy, ERROR_GENERICO);
+  } finally {
+    prisma.venta.findMany = original;
+  }
+});
+
+test('PERMISOS: un producto de una PYME sin verVentas avisa del permiso, no dice que no existe', async () => {
+  const productosService = require('./productos.service');
+  const original = productosService.list;
+  await comoEmpleado(['VENDEDOR', 'INVENTARIO'], async () => {
+    productosService.list = async () => [{ id: -9, nombre: 'Manzana', pymeId: -101 }];
+    try {
+      const [ajeno] = await preguntarSinLLM(['cuanto he vendido de manzana'], EMPLEADO);
+      assert.equal(ajeno, SIN_PERMISO);
+      const [inexistente] = await preguntarSinLLM(['cuanto he vendido de kiwi'], EMPLEADO);
+      assert.match(inexistente, /No encuentro "kiwi"/);
+    } finally {
+      productosService.list = original;
+    }
+  });
 });

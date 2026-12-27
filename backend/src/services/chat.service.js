@@ -8,6 +8,7 @@ const reordenService = require('./reorden.service');
 const dashboardService = require('./dashboard.service');
 const ventasService = require('./ventas.service');
 const contabilidadService = require('./contabilidad.service');
+const { pymeIdsConCapacidad, capacidadEnTodas } = require('./permisos');
 const { factorBase } = require('../lib/unidades.util');
 const { detectarPeriodo, quitarPeriodo } = require('../lib/periodoTexto.util');
 
@@ -186,6 +187,22 @@ const TOOL_DEFINITIONS = [
   },
 ];
 
+const MENSAJE_ERROR = 'No pude obtener esa información en este momento. Inténtalo de nuevo.';
+const SIN_PERMISO = Object.freeze({
+  success: false,
+  sinPermiso: true,
+  mensaje: 'Tu rol no tiene permiso para ver esa información.',
+});
+
+// El asistente aplica la misma matriz de roles que las pantallas. Es true si el
+// usuario pertenece a alguna PYME pero en ninguna tiene la capacidad; quien aún
+// no tiene PYME no está bloqueado, solo no tiene datos.
+async function sinPermiso(user, capacidad) {
+  const ids = await pymeIdsConCapacidad(user, capacidad);
+  if (ids === null || ids.length > 0) return false;
+  return !(await capacidadEnTodas(user, capacidad));
+}
+
 async function tool_consultarStock({ user, producto }) {
   const dbStartedAt = Date.now();
   const inventarios = await inventarioService.list(user, {});
@@ -348,10 +365,15 @@ async function tool_infoProducto({ user, producto }) {
 }
 
 async function tool_consultarVentasProducto({ user, producto, dias = 30, periodo = null }) {
-  const productos = buscarProductosPorNombre(await productosService.list(user, {}), producto);
-  const match = productos[0];
+  if (await sinPermiso(user, 'verVentas')) return SIN_PERMISO;
+
+  const idsConVentas = await pymeIdsConCapacidad(user, 'verVentas');
+  const encontrados = buscarProductosPorNombre(await productosService.list(user, {}), producto);
+  const match = encontrados.find((p) => idsConVentas === null || idsConVentas.includes(p.pymeId));
 
   if (!match) {
+    // Existe, pero en una PYME donde el rol no puede ver ventas.
+    if (encontrados.length > 0) return SIN_PERMISO;
     return { success: false, mensaje: `No encontre el producto "${producto}"` };
   }
 
@@ -378,6 +400,8 @@ async function tool_consultarVentasProducto({ user, producto, dias = 30, periodo
 }
 
 async function tool_productoMasVendido({ user, categoria, dias }) {
+  if (await sinPermiso(user, 'verVentas')) return SIN_PERMISO;
+
   const ranking = await ventasService.masVendido(user, { categoria, dias });
 
   if (ranking.length === 0) {
@@ -397,6 +421,8 @@ async function tool_productoMasVendido({ user, categoria, dias }) {
 }
 
 async function tool_productoMenosVendido({ user, categoria, dias }) {
+  if (await sinPermiso(user, 'verVentas')) return SIN_PERMISO;
+
   const ranking = await ventasService.menosVendido(user, { categoria, dias });
 
   if (ranking.length === 0) {
@@ -416,6 +442,8 @@ async function tool_productoMenosVendido({ user, categoria, dias }) {
 }
 
 async function tool_productoMasRentable({ user, categoria, dias }) {
+  if (await sinPermiso(user, 'verReportesFinancieros')) return SIN_PERMISO;
+
   const ranking = await ventasService.masRentable(user, { categoria, dias });
 
   if (ranking.length === 0) {
@@ -435,6 +463,8 @@ async function tool_productoMasRentable({ user, categoria, dias }) {
 }
 
 async function tool_productoMenosRentable({ user, categoria, dias }) {
+  if (await sinPermiso(user, 'verReportesFinancieros')) return SIN_PERMISO;
+
   const ranking = await ventasService.menosRentable(user, { categoria, dias });
 
   if (ranking.length === 0) {
@@ -454,6 +484,8 @@ async function tool_productoMenosRentable({ user, categoria, dias }) {
 }
 
 async function tool_resumenDashboard({ user }) {
+  if (await sinPermiso(user, 'verDashboard')) return SIN_PERMISO;
+
   const dashboard = await dashboardService.get(user, {});
 
   return {
@@ -476,6 +508,8 @@ async function tool_resumenDashboard({ user }) {
 }
 
 async function tool_resumenContabilidad({ user }) {
+  if (await sinPermiso(user, 'verReportesFinancieros')) return SIN_PERMISO;
+
   const c = await contabilidadService.get(user, { rango: 'este-mes' });
 
   return {
@@ -736,8 +770,12 @@ function formatearResumenDashboard(result) {
   if (!result?.success) return result?.mensaje || 'No pude obtener el resumen en este momento.';
 
   const { resumen, alertasStock = [], topProductos = [], rankingRentabilidad = [] } = result.data;
+  // El dashboard quita los montos si al rol le falta verReportesFinancieros.
+  const montos = resumen.ingresos === undefined
+    ? ''
+    : `ingresos $${resumen.ingresos}, margen bruto $${resumen.margenBruto} y `;
   const lines = [
-    `Resumen: ingresos $${resumen.ingresos}, margen bruto $${resumen.margenBruto} y ${resumen.unidadesVendidas} unidades vendidas.`,
+    `Resumen: ${montos}${resumen.unidadesVendidas} unidades vendidas.`,
     `Productos registrados: ${resumen.numeroProductos}. Alertas de stock: ${resumen.alertasStock}.`,
   ];
 
@@ -1306,13 +1344,14 @@ function detectarConsultaPrediccion(mensaje) {
 }
 
 function formatearVentasPeriodo(total, periodo) {
-  if (!total) return 'No tienes permiso para ver las ventas de este negocio.';
   if (total.numeroVentas === 0) return `${periodo.etiqueta} no hay ventas registradas.`;
   return `${periodo.etiqueta} vendiste $${total.ingresos} en ${total.numeroVentas} ${total.numeroVentas === 1 ? 'venta' : 'ventas'}.`;
 }
 
 function formatearResultadoTool(toolName, result, params = {}) {
   if (!result?.success) {
+    if (result?.sinPermiso) return result.mensaje;
+    if (result?.error) return MENSAJE_ERROR;
     if (result?.ambiguous) {
       return `${result.mensaje} Opciones: ${result.opciones.join(', ')}. Indica cuál necesitas.`;
     }
@@ -1329,7 +1368,7 @@ function formatearResultadoTool(toolName, result, params = {}) {
       return `No encuentro "${producto}" en tus productos registrados, asi que todavia no puedo predecir sus ventas. Primero agregalo al catalogo/inventario y registra ventas; si ya existe con otro nombre, dime el nombre exacto.`;
     }
 
-    return result?.mensaje || result?.error || 'No pude obtener esa informacion en este momento.';
+    return result?.mensaje || MENSAJE_ERROR;
   }
 
   if (toolName === 'predecir_demanda') {
@@ -1446,7 +1485,7 @@ function formatearResultadoTool(toolName, result, params = {}) {
     if (items.length === 0) return result.mensaje || 'No pude obtener la información de ese producto.';
     return items
       .slice(0, 5)
-      .map((p) => `${p.nombre} (${p.codigo}): precio $${p.precioVenta}, costo $${p.costo}, margen $${p.margen}. Stock: ${p.granel ? cantidadTexto(p.stockActual, p) : p.stockActual} (mínimo ${p.granel ? cantidadTexto(p.stockMinimo, p) : p.stockMinimo}).${p.categoria ? ` Categoría: ${p.categoria}.` : ''}${p.proveedor ? ` Proveedor: ${p.proveedor}.` : ''}`)
+      .map((p) => `${p.nombre} (${p.codigo}): precio $${p.precioVenta}${p.costo === undefined ? '' : `, costo $${p.costo}, margen $${p.margen}`}. Stock: ${p.granel ? cantidadTexto(p.stockActual, p) : p.stockActual} (mínimo ${p.granel ? cantidadTexto(p.stockMinimo, p) : p.stockMinimo}).${p.categoria ? ` Categoría: ${p.categoria}.` : ''}${p.proveedor ? ` Proveedor: ${p.proveedor}.` : ''}`)
       .join('\n');
   }
 
@@ -1658,10 +1697,12 @@ class ChatService {
    */
   async procesarMensaje(user, mensaje, signal) {
     const previous = this.userQueues.get(user.id) || Promise.resolve();
-    const queued = previous.then(
-      () => this._procesarMensajeInterno(user, mensaje, signal),
-      () => this._procesarMensajeInterno(user, mensaje, signal)
-    );
+    // El detalle técnico (consulta, tablas, ids) se queda en el log.
+    const procesar = () => this._procesarMensajeInterno(user, mensaje, signal).catch((err) => {
+      console.error('[chat] Error procesando el mensaje:', err);
+      return MENSAJE_ERROR;
+    });
+    const queued = previous.then(procesar, procesar);
     this.userQueues.set(user.id, queued.catch(() => {}));
     return queued;
   }
@@ -1866,7 +1907,9 @@ class ChatService {
         return respuesta;
       }
       if (!salesQuery && periodo) {
-        const respuesta = formatearVentasPeriodo(await ventasService.totalPeriodo(user, periodo), periodo);
+        const respuesta = (await sinPermiso(user, 'verVentas'))
+          ? SIN_PERMISO.mensaje
+          : formatearVentasPeriodo(await ventasService.totalPeriodo(user, periodo), periodo);
         // Sin producto: "y ayer?" hereda la consulta de ventas del negocio.
         this.productContext.set(user.id, { id: null, nombre: null, intent: 'SALES', tool: null });
         this._saveDirectExchange(user.id, mensaje, respuesta);
@@ -1935,18 +1978,20 @@ class ChatService {
 
   async _ejecutarTool(toolCall, user) {
     const { name } = toolCall.function;
-    const handler = TOOL_MAP[name];
-
-    if (!handler) {
-      return { success: false, error: `Herramienta desconocida: ${name}` };
+    // hasOwn: el nombre lo escribe el modelo, y "constructor" o "toString"
+    // existen en cualquier objeto.
+    if (!Object.hasOwn(TOOL_MAP, name)) {
+      console.error(`[chat] Herramienta desconocida: ${name}`);
+      return { success: false, error: 'herramienta_desconocida' };
     }
+    const handler = TOOL_MAP[name];
 
     try {
       // `user` va al final: es el autenticado y nada del modelo puede pisarlo.
       return await handler({ ...this._parseToolArguments(toolCall), user });
     } catch (err) {
       console.error(`[chat] Error en tool ${name}:`, err);
-      return { success: false, error: err.message };
+      return { success: false, error: 'fallo_interno' };
     }
   }
 
