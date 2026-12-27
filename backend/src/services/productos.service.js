@@ -3,7 +3,7 @@ const ApiError = require('../utils/ApiError');
 const iaSync = require('../lib/iaSync');
 const { registrarStock } = require('../lib/stockDiario.util');
 const {
-  accesoCondiciones, accesoWhere, cumpleAcceso, tieneAcceso, resolverSedeId,
+  accesoCondiciones, accesoWhere, cumpleAcceso, tieneAcceso,
   exigirCapacidadEnSede, exigirSedeDestino, resolverSedeDestino,
 } = require('./acceso.util');
 const { ocultarCosto } = require('./permisos');
@@ -105,12 +105,10 @@ const findEditable = async (id, user) => {
 };
 
 const list = async (user, { pymeId, sedeId, search } = {}) => {
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
-
   const where = {
     ...(await accesoWhere(user)),
     ...(pymeId ? { pymeId: Number(pymeId) } : {}),
-    ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
+    ...(sedeId ? { sedeId: Number(sedeId) } : {}),
     ...(search ? { nombre: { contains: search } } : {}),
   };
 
@@ -173,10 +171,10 @@ const create = async (user, data) => {
   return creado;
 };
 
-const bulkCreate = async (user, { pymeId, productos: filas }) => {
+const bulkCreate = async (user, { pymeId, sedeId: sedePedida, productos: filas }) => {
   const pyme = await prisma.pyme.findUnique({ where: { id: Number(pymeId) } });
   if (!pyme) throw new ApiError(404, 'PYME no encontrada');
-  const sedeId = await resolverSedeDestino(user, { pymeId: pyme.id }, 'gestionarProductos');
+  const sedeId = await resolverSedeDestino(user, { pymeId: pyme.id, sedeId: sedePedida }, 'gestionarProductos');
   const sede = sedeId ? await prisma.sede.findUnique({ where: { id: sedeId } }) : null;
 
   const resultado = { creados: 0, errores: [] };

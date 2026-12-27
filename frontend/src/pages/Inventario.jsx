@@ -13,6 +13,7 @@ import { UNIDADES_PESO, UNIDADES_VOLUMEN, ETIQUETA_UNIDAD, formatDesdeBase, fact
 import { BotonGenerarCodigo, ImprimirEtiqueta } from '../components/CodigoBarras';
 import EtiquetasModal from '../components/EtiquetasModal';
 import AjusteInventarioModal from '../components/AjusteInventarioModal';
+import SedeDestino, { useSedeDestino } from '../components/SedeDestino';
 
 const PAGE_SIZE = 10;
 
@@ -63,6 +64,9 @@ export default function Inventario() {
     () => inventarioApi.list({ ...(filtroPymeId ? { pymeId: filtroPymeId } : {}), ...(filtroSedeId ? { sedeId: filtroSedeId } : {}) }),
     [filtroPymeId, filtroSedeId]
   );
+
+  // Solo al crear: un producto existente conserva su sede.
+  const sedeDestino = useSedeDestino(modalOpen && !editing ? form.pymeId : null, form.sedeId);
 
   // La PYME se elige desde el switcher del rail (Layout.jsx), no acá.
   useEffect(() => {
@@ -168,7 +172,8 @@ export default function Inventario() {
       granel: false, unidadVenta: 'lb',
       unidadesPorCaja: '', codigoCaja: '', precioCaja: '', costoCaja: '',
       stockActual: 0, stockMinimo: 5, leadTimeDias: 7, stockSeguridad: 0,
-      pymeId: pymes.data?.pymes?.[0]?.id || '',
+      pymeId: filtroPymeId || pymes.data?.pymes?.[0]?.id || '',
+      sedeId: filtroSedeId,
     });
     setOtraCategoria(false);
     setCamaraAbierta(false);
@@ -208,7 +213,7 @@ export default function Inventario() {
     const { name, value, type, checked } = e.target;
     if (name === 'pymeId') {
       setOtraCategoria(false);
-      setForm({ ...form, pymeId: value, categoria: '' });
+      setForm({ ...form, pymeId: value, sedeId: '', categoria: '' });
       return;
     }
     if (name === 'tipoVenta') {
@@ -277,6 +282,7 @@ export default function Inventario() {
         }
         await productosApi.create({
           pymeId: Number(pymeId),
+          ...sedeDestino.resolver(),
           nombre: form.nombre,
           codigo: form.codigo?.trim() || `PROD-${Date.now()}`,
           categoria: form.categoria,
@@ -641,6 +647,9 @@ export default function Inventario() {
                 ))}
               </select>
             </div>
+          )}
+          {!editing && (
+            <SedeDestino id="inv-sedeId" sede={sedeDestino} onChange={(sedeId) => setForm((f) => ({ ...f, sedeId }))} />
           )}
 
           <div className="form-group">

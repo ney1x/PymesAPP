@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import * as XLSX from 'xlsx';
 import { Modal, Button, ErrorBox } from './ui';
 import { productosApi } from '../api';
+import SedeDestino, { useSedeDestino } from './SedeDestino';
 
 const COLUMNAS = [
   'nombre', 'codigo', 'categoria', 'precioVenta', 'costo', 'stockActual', 'stockMinimo', 'ventas',
@@ -83,6 +84,7 @@ function filaTieneProblema(fila) {
 export default function ImportarProductosModal({ open, onClose, pymes, onImported }) {
   const [modo, setModo] = useState('importar'); // 'importar' | 'exportar'
   const [pymeId, setPymeId] = useState('');
+  const [sedeId, setSedeId] = useState('');
   const [fileName, setFileName] = useState('');
   const [rows, setRows] = useState([]);
   const [parseError, setParseError] = useState(null);
@@ -90,6 +92,8 @@ export default function ImportarProductosModal({ open, onClose, pymes, onImporte
   const [reporte, setReporte] = useState(null);
   const [formatoExport, setFormatoExport] = useState('xlsx'); // 'xlsx' | 'csv'
   const [exportando, setExportando] = useState(false);
+
+  const sedeDestino = useSedeDestino(open && modo === 'importar' ? pymeId : null, sedeId);
 
   const reset = () => {
     setFileName('');
@@ -101,6 +105,7 @@ export default function ImportarProductosModal({ open, onClose, pymes, onImporte
   const handleClose = () => {
     reset();
     setPymeId('');
+    setSedeId('');
     setModo('importar');
     onClose();
   };
@@ -169,7 +174,9 @@ export default function ImportarProductosModal({ open, onClose, pymes, onImporte
     setImporting(true);
     setParseError(null);
     try {
-      const resultado = await productosApi.importar({ pymeId: Number(pymeId), productos: rows });
+      const resultado = await productosApi.importar({
+        pymeId: Number(pymeId), ...sedeDestino.resolver(), productos: rows,
+      });
       setReporte(resultado);
       if (resultado.errores.length === 0) {
         onImported(resultado);
@@ -255,7 +262,7 @@ export default function ImportarProductosModal({ open, onClose, pymes, onImporte
 
       <div className="form-group">
         <label>{modo === 'importar' ? 'PYME de destino' : 'PYME de origen'}</label>
-        <select value={pymeId} onChange={(e) => setPymeId(e.target.value)} required>
+        <select value={pymeId} onChange={(e) => { setPymeId(e.target.value); setSedeId(''); }} required>
           <option value="">Selecciona una PYME</option>
           {pymes.map((p) => (
             <option key={p.id} value={p.id}>{p.nombre}</option>
@@ -282,6 +289,7 @@ export default function ImportarProductosModal({ open, onClose, pymes, onImporte
         </>
       ) : (
         <>
+      <SedeDestino id="importar-sedeId" sede={sedeDestino} onChange={setSedeId} />
       <div className="form-group">
         <Button type="button" variant="ghost" onClick={descargarPlantilla}>
           Descargar plantilla (.xlsx)

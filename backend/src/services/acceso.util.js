@@ -65,27 +65,6 @@ const tieneAcceso = async (entidad, user) => {
   return true;
 };
 
-// Sanea el sedeId pedido por query/body contra la restricción real del
-// usuario para esa pyme: si su membresía lo limita a una sede, esa manda sin
-// importar qué haya pedido (evita que cambie el query param a mano).
-const resolverSedeId = async (pymeId, user, sedeIdSolicitado) => {
-  if (!pymeId || user.rol === 'ADMIN') {
-    return sedeIdSolicitado ? Number(sedeIdSolicitado) : undefined;
-  }
-
-  const pyme = await prisma.pyme.findUnique({ where: { id: Number(pymeId) } });
-  if (pyme?.userId === user.id) {
-    return sedeIdSolicitado ? Number(sedeIdSolicitado) : undefined;
-  }
-
-  const membresia = await prisma.pyme_membresia.findFirst({
-    where: { pymeId: Number(pymeId), userId: user.id, activo: true, estado: 'ACEPTADA' },
-  });
-  if (membresia?.sedeId) return membresia.sedeId;
-
-  return sedeIdSolicitado ? Number(sedeIdSolicitado) : undefined;
-};
-
 // ¿Alguna membresía del usuario en esta PYME, en cualquier sede, da la capacidad?
 const tieneCapacidadEnAlgunaSede = async (user, pymeId, capacidad) => {
   const condiciones = await accesoCondiciones(user, capacidad);
@@ -151,6 +130,6 @@ const ocultarCostosDeVentas = async (user, ventas) => {
 
 module.exports = {
   accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso, tieneAcceso,
-  tieneCapacidadEnAlgunaSede, resolverSedeId, exigirCapacidadEnSede, exigirSedeDestino,
+  tieneCapacidadEnAlgunaSede, exigirCapacidadEnSede, exigirSedeDestino,
   resolverSedeDestino, ocultarCostosDeVentas,
 };

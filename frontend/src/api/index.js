@@ -34,6 +34,7 @@ export const pymesApi = {
   },
   sedes: {
     list: (pymeId) => client.get(`/pymes/${pymeId}/sedes`),
+    destino: (pymeId, capacidad) => client.get(`/pymes/${pymeId}/sedes/destino`, { params: { capacidad } }),
     create: (pymeId, data) => client.post(`/pymes/${pymeId}/sedes`, data),
     update: (pymeId, sedeId, data) => client.put(`/pymes/${pymeId}/sedes/${sedeId}`, data),
     remove: (pymeId, sedeId) => client.delete(`/pymes/${pymeId}/sedes/${sedeId}`),
