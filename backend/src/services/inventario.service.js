@@ -1,9 +1,10 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const {
-  accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso, tieneAcceso, resolverSedeId,
+  accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso, resolverSedeId,
+  exigirCapacidadEnSede,
 } = require('./acceso.util');
-const { exigirCapacidad, ocultarCosto } = require('./permisos');
+const { ocultarCosto } = require('./permisos');
 const { registrarStock } = require('../lib/stockDiario.util');
 const { factorBase } = require('../lib/unidades.util');
 
@@ -42,15 +43,11 @@ const list = async (user, { alertas, pymeId, sedeId } = {}) => {
 const update = async (id, user, data) => {
   const inventario = await prisma.inventario.findUnique({
     where: { id: Number(id) },
-    include: { producto: { include: { pyme: true } } },
+    include: { producto: true },
   });
 
   if (!inventario) throw new ApiError(404, 'Inventario no encontrado');
-  const acceso = { pymeId: inventario.producto.pymeId, sedeId: inventario.sedeId, pyme: inventario.producto.pyme };
-  if (!(await tieneAcceso(acceso, user))) {
-    throw new ApiError(403, 'No tiene acceso a este inventario');
-  }
-  await exigirCapacidad(user, inventario.producto.pymeId, 'modificarInventario');
+  await exigirCapacidadEnSede(user, inventario.producto, 'modificarInventario');
 
   const updated = await prisma.inventario.update({
     where: { id: inventario.id },
@@ -88,14 +85,10 @@ const crearAjuste = async (user, { productoId, motivo, cantidad, stockContado, n
 
   const inventario = await prisma.inventario.findUnique({
     where: { productoId: Number(productoId) },
-    include: { producto: { include: { pyme: true } } },
+    include: { producto: true },
   });
   if (!inventario) throw new ApiError(404, 'Inventario no encontrado para el producto');
-  const acceso = { pymeId: inventario.producto.pymeId, sedeId: inventario.sedeId, pyme: inventario.producto.pyme };
-  if (!(await tieneAcceso(acceso, user))) {
-    throw new ApiError(403, 'No tiene acceso a este inventario');
-  }
-  await exigirCapacidad(user, inventario.producto.pymeId, 'modificarInventario');
+  await exigirCapacidadEnSede(user, inventario.producto, 'modificarInventario');
 
   let delta;
   if (motivo === 'CONTEO') {
@@ -116,7 +109,7 @@ const crearAjuste = async (user, { productoId, motivo, cantidad, stockContado, n
     const creado = await tx.ajuste_inventario.create({
       data: {
         pymeId: inventario.producto.pymeId,
-        sedeId: inventario.sedeId ?? null,
+        sedeId: inventario.producto.sedeId ?? null,
         productoId: inventario.productoId,
         cantidad: delta,
         motivo,
@@ -154,15 +147,11 @@ const listAjustes = async (user, { pymeId, desde, hasta } = {}) => {
 const ajustarStock = async (productoId, cantidad, user) => {
   const inventario = await prisma.inventario.findUnique({
     where: { productoId: Number(productoId) },
-    include: { producto: { include: { pyme: true } } },
+    include: { producto: true },
   });
 
   if (!inventario) throw new ApiError(404, 'Inventario no encontrado para el producto');
-  const acceso = { pymeId: inventario.producto.pymeId, sedeId: inventario.sedeId, pyme: inventario.producto.pyme };
-  if (!(await tieneAcceso(acceso, user))) {
-    throw new ApiError(403, 'No tiene acceso a este inventario');
-  }
-  await exigirCapacidad(user, inventario.producto.pymeId, 'modificarInventario');
+  await exigirCapacidadEnSede(user, inventario.producto, 'modificarInventario');
 
   const actualizado = await prisma.inventario.update({
     where: { id: inventario.id },
