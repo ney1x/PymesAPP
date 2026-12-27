@@ -9,6 +9,7 @@ const dashboardService = require('./dashboard.service');
 const ventasService = require('./ventas.service');
 const contabilidadService = require('./contabilidad.service');
 const { pymeIdsConCapacidad, capacidadEnTodas } = require('./permisos');
+const { accesoCondiciones, cumpleAcceso } = require('./acceso.util');
 const { factorBase } = require('../lib/unidades.util');
 const { detectarPeriodo, quitarPeriodo } = require('../lib/periodoTexto.util');
 
@@ -367,18 +368,18 @@ async function tool_infoProducto({ user, producto }) {
 async function tool_consultarVentasProducto({ user, producto, dias = 30, periodo = null }) {
   if (await sinPermiso(user, 'verVentas')) return SIN_PERMISO;
 
-  const idsConVentas = await pymeIdsConCapacidad(user, 'verVentas');
+  const condiciones = await accesoCondiciones(user, 'verVentas');
   const encontrados = buscarProductosPorNombre(await productosService.list(user, {}), producto);
-  const match = encontrados.find((p) => idsConVentas === null || idsConVentas.includes(p.pymeId));
+  const match = encontrados.find((p) => cumpleAcceso(p, condiciones));
 
   if (!match) {
-    // Existe, pero en una PYME donde el rol no puede ver ventas.
+    // Existe, pero en una PYME o sede donde el rol no puede ver ventas.
     if (encontrados.length > 0) return SIN_PERMISO;
     return { success: false, mensaje: `No encontre el producto "${producto}"` };
   }
 
   const periodoDias = periodo?.dias ?? dias;
-  const ventas = await ventasService.historialProducto(match.id, dias, periodo);
+  const ventas = await ventasService.historialProducto(user, match.id, dias, periodo);
   const totalUnidades = ventas.reduce((sum, venta) => sum + venta.cantidad, 0);
   const totalIngresos = ventas.reduce((sum, venta) => sum + venta.total, 0);
 

@@ -67,12 +67,15 @@ const create = async (user, data) => {
 };
 
 // `periodo` ({ desde, hasta }) gana sobre `dias` cuando se piden fechas exactas.
-const historialProducto = async (productoId, dias = 30, periodo = null) => {
+// Se limita a las sedes donde el usuario ve ventas: un producto pudo venderse en
+// otra sede antes de cambiar de lugar.
+const historialProducto = async (user, productoId, dias = 30, periodo = null) => {
   const desde = periodo?.desde ?? new Date();
   if (!periodo) desde.setDate(desde.getDate() - dias);
 
   const ventas = await prisma.venta.findMany({
     where: {
+      ...(await accesoWhere(user, null, 'verVentas')),
       productoId: Number(productoId),
       fecha: { gte: desde, ...(periodo?.hasta ? { lte: periodo.hasta } : {}) },
     },
@@ -90,24 +93,22 @@ const historialProducto = async (productoId, dias = 30, periodo = null) => {
   }));
 };
 
-// Filtro por PYME para agregados: con `pymeId` puntual exige la capacidad; sin
-// él, suma solo las PYMES donde el usuario la tiene (puede ser dueño de una y
-// vendedor en otra).
-const pymesPermitidas = async (user, pymeId, capacidad) => {
-  if (pymeId) {
-    await exigirCapacidad(user, pymeId, capacidad);
-    return { pymeId: Number(pymeId) };
-  }
-  const ids = await pymeIdsConCapacidad(user, capacidad);
-  return ids ? { pymeId: { in: ids } } : {};
+// Alcance de un agregado: solo las PYMES y sedes donde el rol del usuario da la
+// capacidad (puede tener roles distintos en cada una). Con `pymeId` puntual,
+// además la exige.
+const alcanceConCapacidad = async (user, pymeId, capacidad) => {
+  if (pymeId) await exigirCapacidad(user, pymeId, capacidad);
+  return {
+    ...(await accesoWhere(user, null, capacidad)),
+    ...(pymeId ? { pymeId: Number(pymeId) } : {}),
+  };
 };
 
 // Total vendido por el negocio entre dos fechas.
 const totalPeriodo = async (user, { desde, hasta }) => {
   const ventas = await prisma.venta.findMany({
     where: {
-      ...(await accesoWhere(user)),
-      ...(await pymesPermitidas(user, null, 'verVentas')),
+      ...(await alcanceConCapacidad(user, null, 'verVentas')),
       fecha: { gte: desde, lte: hasta },
     },
     select: { id: true, total: true, facturaId: true },
@@ -136,12 +137,11 @@ const rankingVentas = async (user, { pymeId, sedeId, categoria, dias, orden = 'D
   const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
   const desde = dias ? new Date(Date.now() - dias * 24 * 60 * 60 * 1000) : null;
 
-  const wherePyme = await pymesPermitidas(user, pymeId, 'verVentas');
+  const alcance = await alcanceConCapacidad(user, pymeId, 'verVentas');
 
   const ventas = await prisma.venta.findMany({
     where: {
-      ...(await accesoWhere(user)),
-      ...wherePyme,
+      ...alcance,
       ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
       ...(desde ? { fecha: { gte: desde } } : {}),
       ...(categoria ? { producto: { categoria } } : {}),
@@ -185,12 +185,11 @@ const rankingRentabilidad = async (user, { pymeId, sedeId, categoria, dias, orde
   const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
   const desde = dias ? new Date(Date.now() - dias * 24 * 60 * 60 * 1000) : null;
 
-  const wherePyme = await pymesPermitidas(user, pymeId, 'verReportesFinancieros');
+  const alcance = await alcanceConCapacidad(user, pymeId, 'verReportesFinancieros');
 
   const ventas = await prisma.venta.findMany({
     where: {
-      ...(await accesoWhere(user)),
-      ...wherePyme,
+      ...alcance,
       ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
       ...(desde ? { fecha: { gte: desde } } : {}),
       ...(categoria ? { producto: { categoria } } : {}),

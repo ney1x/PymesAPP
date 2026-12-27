@@ -24,7 +24,7 @@ async function registrarVenta({ user, productoId, cantidad, precioUnitario, pyme
 }
 
 async function historialVentas({ user, productoId, dias = 30 }) {
-  const ventas = await ventasService.historialProducto(Number(productoId), dias);
+  const ventas = await ventasService.historialProducto(user, Number(productoId), dias);
   const total = ventas.reduce((sum, v) => sum + v.cantidad, 0);
 
   return {
