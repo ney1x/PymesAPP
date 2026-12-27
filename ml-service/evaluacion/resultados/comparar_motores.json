@@ -1,0 +1,233 @@
+{
+  "minimercado_simulado": {
+    "series": 45,
+    "pronosticos": 1530,
+    "venta_media_7d": 44.85816993464052,
+    "motores": [
+      {
+        "motor": "antes_heuristica",
+        "WAPE": 20.067074148004604,
+        "sesgo": -1.7283449652499525
+      },
+      {
+        "motor": "promedio_movil_56",
+        "WAPE": 20.20074162574855,
+        "sesgo": -0.24787638599507508
+      },
+      {
+        "motor": "promedio_movil_28",
+        "WAPE": 20.984074716244372,
+        "sesgo": -0.15007357976483607
+      },
+      {
+        "motor": "combinado",
+        "WAPE": 21.067893525336874,
+        "sesgo": -0.18443827149312408
+      },
+      {
+        "motor": "selector",
+        "WAPE": 21.291635208998425,
+        "sesgo": -0.03756479432054539
+      },
+      {
+        "motor": "intermitente_tsb",
+        "WAPE": 21.4915557742905,
+        "sesgo": -0.20705213901708056
+      },
+      {
+        "motor": "suavizado_exponencial",
+        "WAPE": 21.57077981130958,
+        "sesgo": -0.19618909569745577
+      },
+      {
+        "motor": "selector_sin_margen",
+        "WAPE": 21.654801781459692,
+        "sesgo": -0.625866388895416
+      },
+      {
+        "motor": "random_forest",
+        "WAPE": 22.26336957181442,
+        "sesgo": -1.0666775257446561
+      },
+      {
+        "motor": "antes_v2",
+        "WAPE": 24.640097464394945,
+        "sesgo": -16.770527842206928
+      },
+      {
+        "motor": "store_sales_v2",
+        "WAPE": 24.815480973744837,
+        "sesgo": -17.173585254998848
+      },
+      {
+        "motor": "promedio_movil_7",
+        "WAPE": 25.55184823627118,
+        "sesgo": -0.10344877828449867
+      }
+    ],
+    "elegidos": {
+      "promedio_movil_28": 0.46078431372549017,
+      "promedio_movil_56": 0.33202614379084966,
+      "random_forest": 0.14444444444444443,
+      "intermitente_tsb": 0.0196078431372549,
+      "store_sales_v2": 0.015032679738562092,
+      "suavizado_exponencial": 0.015032679738562092,
+      "promedio_movil_7": 0.011111111111111112,
+      "combinado": 0.00196078431372549
+    }
+  },
+  "real_alta_rotacion": {
+    "series": 60,
+    "pronosticos": 1380,
+    "venta_media_7d": 13.42536231884058,
+    "motores": [
+      {
+        "motor": "intermitente_tsb",
+        "WAPE": 32.034467918376684,
+        "sesgo": -0.7222151929513546
+      },
+      {
+        "motor": "combinado",
+        "WAPE": 32.415298130028276,
+        "sesgo": -1.0033592630699864
+      },
+      {
+        "motor": "promedio_movil_56",
+        "WAPE": 32.70159766826794,
+        "sesgo": -3.9408700815026716
+      },
+      {
+        "motor": "selector",
+        "WAPE": 33.007230249471185,
+        "sesgo": -2.91614049625425
+      },
+      {
+        "motor": "selector_sin_margen",
+        "WAPE": 33.08155656833761,
+        "sesgo": -2.886749881966265
+      },
+      {
+        "motor": "suavizado_exponencial",
+        "WAPE": 33.10418057685892,
+        "sesgo": -0.47429321103703537
+      },
+      {
+        "motor": "promedio_movil_28",
+        "WAPE": 33.41069790036163,
+        "sesgo": -1.8135693852215684
+      },
+      {
+        "motor": "store_sales_v2",
+        "WAPE": 36.63520342877193,
+        "sesgo": -8.42012445870229
+      },
+      {
+        "motor": "promedio_movil_7",
+        "WAPE": 37.966211475144384,
+        "sesgo": 0.6692934635936741
+      },
+      {
+        "motor": "random_forest",
+        "WAPE": 41.74088498389292,
+        "sesgo": 9.920372699640007
+      },
+      {
+        "motor": "antes_v2",
+        "WAPE": 44.09163676130275,
+        "sesgo": 2.714034835056428
+      },
+      {
+        "motor": "antes_heuristica",
+        "WAPE": 96.16670775021116,
+        "sesgo": 87.20241462496476
+      }
+    ],
+    "elegidos": {
+      "promedio_movil_28": 0.31231884057971016,
+      "promedio_movil_56": 0.2644927536231884,
+      "promedio_movil_7": 0.12608695652173912,
+      "store_sales_v2": 0.11376811594202899,
+      "random_forest": 0.07898550724637682,
+      "intermitente_tsb": 0.06521739130434782,
+      "suavizado_exponencial": 0.036231884057971016,
+      "combinado": 0.002898550724637681
+    }
+  },
+  "real_rotacion_media": {
+    "series": 60,
+    "pronosticos": 1380,
+    "venta_media_7d": 1.8659420289855073,
+    "motores": [
+      {
+        "motor": "selector",
+        "WAPE": 87.9200417211379,
+        "sesgo": 10.77197815217386
+      },
+      {
+        "motor": "promedio_movil_7",
+        "WAPE": 88.3883495145631,
+        "sesgo": 3.8834951456310676
+      },
+      {
+        "motor": "selector_sin_margen",
+        "WAPE": 88.904826394931,
+        "sesgo": 11.297195545687934
+      },
+      {
+        "motor": "suavizado_exponencial",
+        "WAPE": 98.27339869979032,
+        "sesgo": 4.204681408995527
+      },
+      {
+        "motor": "intermitente_tsb",
+        "WAPE": 99.33216374447939,
+        "sesgo": 4.652455930812752
+      },
+      {
+        "motor": "combinado",
+        "WAPE": 102.79965672169979,
+        "sesgo": 5.085065197411823
+      },
+      {
+        "motor": "promedio_movil_56",
+        "WAPE": 111.42233009708737,
+        "sesgo": -5.907766990291262
+      },
+      {
+        "motor": "promedio_movil_28",
+        "WAPE": 112.18446601941747,
+        "sesgo": 6.398058252427184
+      },
+      {
+        "motor": "random_forest",
+        "WAPE": 112.87634018242534,
+        "sesgo": 31.532196263832585
+      },
+      {
+        "motor": "store_sales_v2",
+        "WAPE": 231.28962726823644,
+        "sesgo": 166.36073736102134
+      },
+      {
+        "motor": "antes_v2",
+        "WAPE": 339.82394792159533,
+        "sesgo": 276.45698139497074
+      },
+      {
+        "motor": "antes_heuristica",
+        "WAPE": 605.9407472565395,
+        "sesgo": 531.1076020147476
+      }
+    ],
+    "elegidos": {
+      "promedio_movil_28": 0.42681159420289855,
+      "promedio_movil_56": 0.23478260869565218,
+      "promedio_movil_7": 0.2108695652173913,
+      "random_forest": 0.059420289855072465,
+      "suavizado_exponencial": 0.0391304347826087,
+      "intermitente_tsb": 0.02318840579710145,
+      "combinado": 0.0036231884057971015,
+      "store_sales_v2": 0.002173913043478261
+    }
+  }
+}

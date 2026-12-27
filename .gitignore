@@ -5,7 +5,11 @@ node_modules/
 
 # Builds
 dist/
+dist-demo/
+desktop/release/
+desktop/app/
 build/
+!desktop/build/
 *.tsbuildinfo
 
 # Entornos
@@ -46,3 +50,9 @@ Thumbs.db
 # Agent/local workspace
 .claude/
 .impeccable
+
+# Material personal: no va al repositorio
+Claude outputs/
+presentacion/
+.atl/
+desktop/release-tmp/

@@ -86,7 +86,9 @@ export default function Equipo() {
   // (informativos, ya no requieren acción) — el resto por antigüedad.
   const miembrosOrdenados = useMemo(() => {
     const lista = miembros.data?.miembros || [];
-    return [...lista].sort((a, b) => ESTADO_ORDEN[a.estado] - ESTADO_ORDEN[b.estado]);
+    // El dueño siempre arriba.
+    return [...lista].sort((a, b) =>
+      (b.rol === 'OWNER') - (a.rol === 'OWNER') || ESTADO_ORDEN[a.estado] - ESTADO_ORDEN[b.estado]);
   }, [miembros.data]);
 
   const conteoActivos = miembrosOrdenados.filter((m) => m.estado === 'ACEPTADA').length;

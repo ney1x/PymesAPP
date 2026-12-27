@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { usePymeFilter } from '../context/PymeFilterContext';
 import { Spinner, ErrorBox, PageHeader, EmptyState, money, moneyCompact } from '../components/ui';
 import { IconAlert } from '../components/Icons';
+import { cantidadEnUnidadVenta, textoCantidad } from '../constants/unidades';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts';
@@ -98,7 +99,7 @@ export default function Dashboard() {
     ? productosConConfianza.reduce((sum, item) => sum + item.nivelConfianza, 0) / productosConConfianza.length
     : null;
   const demandaPromedio = rankingRentabilidad.length
-    ? rankingRentabilidad.reduce((sum, item) => sum + (Number(item.demandaPredicha) || 0), 0) / rankingRentabilidad.length
+    ? rankingRentabilidad.reduce((sum, item) => sum + cantidadEnUnidadVenta(item.demandaPredicha, item), 0) / rankingRentabilidad.length
     : 0;
 
   const interpretarDemanda = (demanda) => {
@@ -221,7 +222,7 @@ export default function Dashboard() {
           {productoUrgente ? (
             <>
               <strong>{productoUrgente.nombre}</strong>
-              <small>Actual: {productoUrgente.stockActual} · Mínimo: {productoUrgente.stockMinimo}</small>
+              <small>Actual: {textoCantidad(productoUrgente.stockActual, productoUrgente)} · Mínimo: {textoCantidad(productoUrgente.stockMinimo, productoUrgente)}</small>
               {productoUrgente.cantidadSugerida && <small>Sugerido: {productoUrgente.cantidadSugerida} uds</small>}
               <Link to="/inventario" className="btn btn-outline">Revisar inventario</Link>
             </>
@@ -240,7 +241,7 @@ export default function Dashboard() {
             <>
               <strong>{oportunidad.nombre}</strong>
               <small>Rentabilidad estimada: {money(oportunidad.rentabilidadPredicha)}</small>
-              <small>{interpretarDemanda(Number(oportunidad.demandaPredicha) || 0)}</small>
+              <small>{interpretarDemanda(cantidadEnUnidadVenta(oportunidad.demandaPredicha, oportunidad))}</small>
             </>
           ) : (
             <>
@@ -351,8 +352,8 @@ export default function Dashboard() {
                     <span className="rank-pos">{i + 1}</span>
                     <div className="rank-info">
                       <strong>{item.nombre}</strong>
-                      <small>Demanda estimada: {item.demandaPredicha} uds</small>
-                      <small>{interpretarDemanda(Number(item.demandaPredicha) || 0)}</small>
+                      <small>Demanda estimada: {textoCantidad(item.demandaPredicha, item)}</small>
+                      <small>{interpretarDemanda(cantidadEnUnidadVenta(item.demandaPredicha, item))}</small>
                     </div>
                     <div className="dashboard-rank-metric">
                       <strong>{money(item.rentabilidadPredicha)}</strong>
@@ -388,7 +389,7 @@ export default function Dashboard() {
                     <div className="rank-info">
                       <strong>{p.nombre}</strong>
                       <small>Reponer ahora</small>
-                      <small>Actual: {p.stockActual} · Mínimo: {p.stockMinimo}</small>
+                      <small>Actual: {textoCantidad(p.stockActual, p)} · Mínimo: {textoCantidad(p.stockMinimo, p)}</small>
                       {p.cantidadSugerida && <small>Sugerido: {p.cantidadSugerida} uds</small>}
                     </div>
                     <Link to="/inventario" className="btn btn-outline">Revisar inventario</Link>

@@ -3,6 +3,18 @@ const ApiError = require('../utils/ApiError');
 const facturasService = require('./facturas.service');
 const { accesoWhere, resolverSedeId } = require('./acceso.util');
 const { exigirCapacidad, tieneCapacidad, pymeIdsConCapacidad, ocultarCostoVenta } = require('./permisos');
+const { factorBase } = require('../lib/unidades.util');
+
+// Unidades vendidas de una línea en la unidad en que se piensa el producto:
+// piezas para producto por unidad/caja, libras/litros… para granel (el stock
+// y venta.cantidad de granel están en g/ml — sumarlos crudos daba
+// "258083 unidades" de arroz en el ranking del asistente).
+const unidadesDeVenta = (v) => {
+  const base = v.cantidad * (v.factorPresentacion ?? 1);
+  const f = v.producto?.granel ? factorBase(v.producto.unidadVenta) : null;
+  return f ? base / f : base;
+};
+const redondear1 = (n) => Math.round(n * 10) / 10;
 
 const list = async (user, { pymeId, sedeId, desde, hasta } = {}) => {
   const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
@@ -54,12 +66,16 @@ const create = async (user, data) => {
   return factura.ventas[0];
 };
 
-const historialProducto = async (productoId, dias = 30) => {
-  const desde = new Date();
-  desde.setDate(desde.getDate() - dias);
+// `periodo` ({ desde, hasta }) gana sobre `dias` cuando se piden fechas exactas.
+const historialProducto = async (productoId, dias = 30, periodo = null) => {
+  const desde = periodo?.desde ?? new Date();
+  if (!periodo) desde.setDate(desde.getDate() - dias);
 
   const ventas = await prisma.venta.findMany({
-    where: { productoId: Number(productoId), fecha: { gte: desde } },
+    where: {
+      productoId: Number(productoId),
+      fecha: { gte: desde, ...(periodo?.hasta ? { lte: periodo.hasta } : {}) },
+    },
     orderBy: { fecha: 'asc' },
     select: { fecha: true, cantidad: true, factorPresentacion: true, precioUnitario: true, total: true },
   });
@@ -72,6 +88,29 @@ const historialProducto = async (productoId, dias = 30) => {
     precioUnitario: v.precioUnitario,
     total: v.total,
   }));
+};
+
+// Total vendido por el negocio entre dos fechas. Devuelve null si el usuario no
+// puede ver ventas en ninguna PYME: un total en cero parecería un dato real.
+const totalPeriodo = async (user, { desde, hasta }) => {
+  const ids = await pymeIdsConCapacidad(user, 'verVentas');
+  if (ids && ids.length === 0) return null;
+
+  const ventas = await prisma.venta.findMany({
+    where: {
+      ...(await accesoWhere(user)),
+      ...(ids ? { pymeId: { in: ids } } : {}),
+      fecha: { gte: desde, lte: hasta },
+    },
+    select: { id: true, total: true, facturaId: true },
+  });
+
+  // Una factura de varias líneas es una sola venta para el comerciante.
+  const facturas = new Set(ventas.map((v) => (v.facturaId ? `f${v.facturaId}` : `v${v.id}`)));
+  return {
+    ingresos: Math.round(ventas.reduce((acc, v) => acc + v.total, 0)),
+    numeroVentas: facturas.size,
+  };
 };
 
 /**
@@ -97,7 +136,7 @@ const rankingVentas = async (user, { pymeId, sedeId, categoria, dias, orden = 'D
       ...(desde ? { fecha: { gte: desde } } : {}),
       ...(categoria ? { producto: { categoria } } : {}),
     },
-    select: { productoId: true, cantidad: true, factorPresentacion: true, total: true, producto: { select: { id: true, nombre: true, categoria: true } } },
+    select: { productoId: true, cantidad: true, factorPresentacion: true, total: true, producto: { select: { id: true, nombre: true, categoria: true, granel: true, unidadVenta: true } } },
   });
 
   const porProducto = new Map();
@@ -106,15 +145,16 @@ const rankingVentas = async (user, { pymeId, sedeId, categoria, dias, orden = 'D
       id: v.producto.id,
       nombre: v.producto.nombre,
       categoria: v.producto.categoria,
+      unidadVenta: v.producto.granel ? v.producto.unidadVenta : null,
       unidades: 0,
       ingresos: 0,
     };
-    entry.unidades += v.cantidad * (v.factorPresentacion ?? 1);
+    entry.unidades += unidadesDeVenta(v);
     entry.ingresos += v.total;
     porProducto.set(v.productoId, entry);
   }
 
-  const ranking = Array.from(porProducto.values());
+  const ranking = Array.from(porProducto.values()).map((p) => ({ ...p, unidades: redondear1(p.unidades) }));
   return orden === 'ASC'
     ? ranking.sort((a, b) => a.unidades - b.unidades)
     : ranking.sort((a, b) => b.unidades - a.unidades);
@@ -150,7 +190,7 @@ const rankingRentabilidad = async (user, { pymeId, sedeId, categoria, dias, orde
       total: true,
       precioUnitario: true,
       costoUnitario: true,
-      producto: { select: { id: true, nombre: true, categoria: true } },
+      producto: { select: { id: true, nombre: true, categoria: true, granel: true, unidadVenta: true } },
     },
   });
 
@@ -160,14 +200,16 @@ const rankingRentabilidad = async (user, { pymeId, sedeId, categoria, dias, orde
       id: v.producto.id,
       nombre: v.producto.nombre,
       categoria: v.producto.categoria,
+      unidadVenta: v.producto.granel ? v.producto.unidadVenta : null,
       unidades: 0,
       ingresos: 0,
       margen: 0,
     };
-    // unidades en base; margen con precio y costo DE LA PRESENTACIÓN por
-    // `cantidad` de tickets (precioUnitario/costoUnitario ya son por caja
-    // cuando la venta fue por caja), así el margen total no se distorsiona.
-    entry.unidades += v.cantidad * (v.factorPresentacion ?? 1);
+    // unidades en la unidad de venta; margen con precio y costo DE LA
+    // PRESENTACIÓN por `cantidad` de tickets (precioUnitario/costoUnitario ya
+    // son por caja cuando la venta fue por caja), así el margen total no se
+    // distorsiona.
+    entry.unidades += unidadesDeVenta(v);
     entry.ingresos += v.total;
     entry.margen += (v.precioUnitario - v.costoUnitario) * v.cantidad;
     porProducto.set(v.productoId, entry);
@@ -175,6 +217,7 @@ const rankingRentabilidad = async (user, { pymeId, sedeId, categoria, dias, orde
 
   const ranking = Array.from(porProducto.values()).map((p) => ({
     ...p,
+    unidades: redondear1(p.unidades),
     margenPorcentual: p.ingresos > 0 ? Number(((p.margen / p.ingresos) * 100).toFixed(1)) : 0,
   }));
 
@@ -230,6 +273,7 @@ module.exports = {
   list,
   create,
   historialProducto,
+  totalPeriodo,
   masVendido,
   menosVendido,
   masRentable,

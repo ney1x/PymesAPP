@@ -5,6 +5,7 @@ import { usePymeFilter } from '../context/PymeFilterContext';
 import { Spinner, ErrorBox, PageHeader, Button, EmptyState, money } from '../components/ui';
 import { IconSearch } from '../components/Icons';
 import { puede, puedeEnAlguna } from '../constants/permisos';
+import { cantidadEnUnidadVenta, textoCantidad } from '../constants/unidades';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts';
@@ -88,7 +89,13 @@ export default function Predicciones() {
 
   const mostrar = ranking || historico.data?.predicciones?.map((p) => ({
     id: p.id,
-    producto: { id: p.producto.id, nombre: p.producto.nombre, margen: p.producto.precioVenta - p.producto.costo },
+    producto: {
+      id: p.producto.id,
+      nombre: p.producto.nombre,
+      margen: p.producto.precioVenta - p.producto.costo,
+      granel: p.producto.granel,
+      unidadVenta: p.producto.unidadVenta,
+    },
     demandaPredicha: p.demandaPredicha,
     rentabilidadPredicha: p.rentabilidadPredicha,
     nivelConfianza: p.nivelConfianza,
@@ -100,7 +107,7 @@ export default function Predicciones() {
   // se lee relativa al promedio del propio listado, no como una cifra
   // aislada — sobre eso se arma el veredicto de cada fila.
   const demandaPromedio = mostrar.length
-    ? mostrar.reduce((sum, p) => sum + (Number(p.demandaPredicha) || 0), 0) / mostrar.length
+    ? mostrar.reduce((sum, p) => sum + cantidadEnUnidadVenta(p.demandaPredicha, p.producto), 0) / mostrar.length
     : 0;
 
   const interpretarDemanda = (demanda) => {
@@ -116,7 +123,10 @@ export default function Predicciones() {
     .map((p) => ({
       name: p.producto.nombre.length > 16 ? p.producto.nombre.slice(0, 16) + '…' : p.producto.nombre,
       nombreCompleto: p.producto.nombre,
-      demanda: p.demandaPredicha,
+      // Granel en lb/L, no en g/ml: si no, un producto a granel aplasta
+      // la escala de la gráfica y el promedio de las recomendaciones.
+      demanda: cantidadEnUnidadVenta(p.demandaPredicha, p.producto),
+      unidad: p.producto.granel ? p.producto.unidadVenta : 'uds',
     }));
 
   const tablaDatos = mostrar
@@ -205,7 +215,7 @@ export default function Predicciones() {
                   const horizonteLabel = HORIZONTES.find((h) => h.value === p.horizonteDias)?.label
                     || `${p.horizonteDias} días`;
                   const filaDelay = Math.min(i, 7) * 40;
-                  const demanda = Number(p.demandaPredicha) || 0;
+                  const demanda = cantidadEnUnidadVenta(p.demandaPredicha, p.producto);
                   const tono = veredictoTono(demanda);
                   const nivel = confianzaNivel(p.nivelConfianza);
                   const pct = Math.round((p.nivelConfianza || 0) * 100);
@@ -227,7 +237,7 @@ export default function Predicciones() {
                         <span><span className="prediccion-confianza-val">{pct}%</span> confianza</span>
                       </div>
                       <div className="prediccion-insight-stats">
-                        <span><b>{p.demandaPredicha} uds</b> en {horizonteLabel.toLowerCase()}</span>
+                        <span><b>{textoCantidad(p.demandaPredicha, p.producto)}</b> en {horizonteLabel.toLowerCase()}</span>
                         <span>Rentabilidad estimada <b>{money(p.rentabilidadPredicha)}</b></span>
                       </div>
                     </li>
@@ -261,7 +271,7 @@ export default function Predicciones() {
                   contentStyle={{ borderRadius: 10, border: '1px solid #D9E2EC', boxShadow: '0 4px 12px rgba(16,42,67,0.08)', fontSize: 12 }}
                   labelStyle={{ color: '#172B4D', fontWeight: 600 }}
                   labelFormatter={(label, payload) => payload?.[0]?.payload?.nombreCompleto || label}
-                  formatter={(v) => [`${v} uds`, 'Demanda']}
+                  formatter={(v, _n, item) => [`${String(v).replace('.', ',')} ${item?.payload?.unidad || 'uds'}`, 'Demanda']}
                 />
                 <Bar
                   dataKey="demanda"

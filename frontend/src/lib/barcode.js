@@ -102,6 +102,14 @@ export function imprimirEtiquetas(items) {
   </style></head><body>${etiquetas}</body></html>`);
   doc.close();
 
+  // En el APK la WebView ignora `print()`: el HTML va al diálogo de
+  // impresión / PDF de Android por el puente nativo.
+  if (window.PymesAndroid) {
+    window.PymesAndroid.imprimir(doc.documentElement.outerHTML);
+    frame.remove();
+    return;
+  }
+
   frame.contentWindow.focus();
   setTimeout(() => {
     try {

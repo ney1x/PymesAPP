@@ -61,6 +61,20 @@ export function formatDesdeBase(base, unidadVenta, { conUnidad = true, maxDecima
   return conUnidad ? `${txt} ${unidadVenta}` : txt;
 }
 
+// Cantidad en la unidad en que se piensa el producto: piezas, o libras/
+// litros… para granel (que llega en g/ml). Para promedios y gráficas.
+export const cantidadEnUnidadVenta = (base, producto) => {
+  const n = Number(base) || 0;
+  const f = producto?.granel ? factorBase(producto.unidadVenta) : null;
+  return f ? Math.round((n / f) * 10) / 10 : n;
+};
+
+// Texto corto: "251 uds" / "63,3 lb".
+export const textoCantidad = (base, producto) =>
+  producto?.granel && factorBase(producto.unidadVenta)
+    ? `${String(cantidadEnUnidadVenta(base, producto)).replace('.', ',')} ${producto.unidadVenta}`
+    : `${Number(base) || 0} uds`;
+
 // Resuelve una línea de carrito a granel en el front (mismo cálculo que
 // backend/src/services/facturas.service.js resolverLineaGranel) para la
 // vista previa en vivo y la validación de stock antes de confirmar.

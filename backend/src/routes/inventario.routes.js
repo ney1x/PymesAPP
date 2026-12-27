@@ -21,6 +21,34 @@ router.get(
   })
 );
 
+router.get(
+  '/ajustes',
+  validate([
+    query('pymeId').isInt().withMessage('pymeId es requerido'),
+    query('desde').optional().isISO8601(),
+    query('hasta').optional().isISO8601(),
+  ]),
+  asyncHandler(async (req, res) => {
+    const ajustes = await inventarioService.listAjustes(req.user, req.query);
+    res.json({ ok: true, ajustes });
+  })
+);
+
+router.post(
+  '/ajustes',
+  validate([
+    body('productoId').isInt().withMessage('Producto inválido'),
+    body('motivo').isIn(inventarioService.MOTIVOS_AJUSTE).withMessage('Motivo inválido'),
+    body('cantidad').optional().isInt({ min: 1 }).withMessage('Cantidad inválida'),
+    body('stockContado').optional().isInt({ min: 0 }).withMessage('Stock contado inválido'),
+    body('nota').optional({ nullable: true }).isString(),
+  ]),
+  asyncHandler(async (req, res) => {
+    const resultado = await inventarioService.crearAjuste(req.user, req.body);
+    res.status(201).json({ ok: true, ...resultado });
+  })
+);
+
 router.put(
   '/:id',
   validate([

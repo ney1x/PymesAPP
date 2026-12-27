@@ -1,0 +1,55 @@
+{
+  "name": "pymesapp-desktop",
+  "productName": "PymesAPP",
+  "version": "1.0.0",
+  "description": "PymesAPP (modo demo) como aplicación de escritorio: inventario, ventas, predicción de demanda y asistente, sin servidor ni internet.",
+  "author": "PymesAPP",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "preparar": "node preparar.js",
+    "start": "npm run preparar && electron .",
+    "dist": "npm run preparar && electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "co.pymesapp.demo",
+    "productName": "PymesAPP",
+    "copyright": "PymesAPP · prototipo académico",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "app/**/*"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "artifactName": "PymesAPP-${version}-${arch}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PymesAPP",
+      "artifactName": "PymesAPP-Instalador-${version}.${ext}",
+      "include": "build/installer.nsh",
+      "installerLanguages": [
+        "es_ES"
+      ],
+      "language": "3082",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "uninstallDisplayName": "PymesAPP"
+    },
+    "portable": {
+      "artifactName": "PymesAPP-Portable-${version}.${ext}"
+    }
+  }
+}

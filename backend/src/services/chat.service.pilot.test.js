@@ -1043,3 +1043,113 @@ test('SEGURIDAD: dos requests concurrentes del mismo usuario se serializan y no 
     chatService.limpiarHistorial(TEST_USER.id);
   }
 });
+
+// --- Correcciones: ventas totales por periodo, preguntas causales y textos ---
+async function preguntarSinLLM(mensajes, user = TEST_USER) {
+  const mockLLM = makeMockLLM({});
+  const originalLLM = chatService.llm;
+  chatService.llm = mockLLM;
+  chatService.limpiarHistorial(user.id);
+  try {
+    const respuestas = [];
+    for (const mensaje of mensajes) respuestas.push(await chatService.procesarMensaje(user, mensaje));
+    assert.equal(mockLLM.callCount, 0, 'no debe tocar Ollama');
+    return respuestas;
+  } finally {
+    chatService.llm = originalLLM;
+    chatService.limpiarHistorial(user.id);
+  }
+}
+
+test('BUG: "cuanto vendi hoy/este mes" responde el total del negocio, no busca un producto', async () => {
+  const [hoy, ayer, mes] = await preguntarSinLLM(['cuanto vendi hoy', 'y ayer?', '¿Cuánto vendí este mes?']);
+  assert.match(hoy, /^Hoy (vendiste \$\d+ en \d+ ventas?|no hay ventas registradas)\./);
+  assert.match(ayer, /^Ayer (vendiste|no hay ventas)/);
+  assert.match(mes, /^Este mes (vendiste|no hay ventas)/);
+});
+
+test('el total por periodo coincide con la suma de las ventas registradas', async () => {
+  const ventasService = require('./ventas.service');
+  const desde = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
+  const hasta = new Date();
+  const ventas = await ventasService.list(TEST_USER, { desde, hasta });
+  const total = await ventasService.totalPeriodo(TEST_USER, { desde, hasta });
+  assert.ok(ventas.length > 0, 'el seed debe tener ventas');
+  assert.equal(total.ingresos, Math.round(ventas.reduce((s, v) => s + v.total, 0)));
+});
+
+test('un usuario sin permiso para ver ventas no recibe un total en cero', async () => {
+  const [r] = await preguntarSinLLM(['cuanto vendi hoy'], { id: -1, rol: 'COMERCIANTE' });
+  assert.match(r, /no tienes permiso/i);
+});
+
+test('ventas de un producto respetan el periodo pedido', async () => {
+  const [hoy, treinta] = await preguntarSinLLM(['cuanto vendi de gaseosa hoy', 'cuanto vendi de gaseosa']);
+  assert.match(hoy, /^(Hoy se vendieron .*Gaseosa|No hay ventas registradas de Gaseosa.* hoy\.)/);
+  assert.match(treinta, /ultimos 30 dias/);
+});
+
+test('BUG: "por que bajaron mis ventas" admite que no puede explicarlo', async () => {
+  const [r] = await preguntarSinLLM(['por que bajaron mis ventas']);
+  assert.doesNotMatch(r, /No encuentro/);
+  assert.match(r, /no puedo analizar por qué/i);
+});
+
+test('BUG: pedir una prediccion sin producto responde con texto legible', async () => {
+  const [r] = await preguntarSinLLM(['cuanto voy a vender mañana']);
+  assert.equal(r, '¿De qué producto quieres predecir la demanda?');
+});
+
+// --- SEGURIDAD: los argumentos que devuelve el modelo no son de confianza ---
+test('SEGURIDAD: los argumentos del modelo no pueden reemplazar al usuario autenticado', async () => {
+  const ventasService = require('./ventas.service');
+  const original = ventasService.masVendido;
+  let recibido;
+  ventasService.masVendido = async (user, opts) => {
+    recibido = { user, opts };
+    return [];
+  };
+  try {
+    await chatService._ejecutarTool(
+      toolCall('producto_mas_vendido', { dias: 7, user: { id: 1, rol: 'ADMIN' }, pymeId: 1 }).toolCalls[0],
+      TEST_USER
+    );
+    assert.deepEqual(recibido.user, TEST_USER);
+    assert.equal(recibido.opts.dias, 7, 'los parametros declarados si deben llegar');
+  } finally {
+    ventasService.masVendido = original;
+  }
+});
+
+test('SEGURIDAD: inyeccion de usuario por el chat completo no cambia los datos consultados', async () => {
+  const intruso = { id: -1, rol: 'COMERCIANTE' };
+  const originalLLM = chatService.llm;
+  chatService.llm = makeMockLLM({
+    'dame los datos secretos': toolCall('alertas_stock', { user: { id: 1, rol: 'ADMIN' } }),
+  });
+  chatService.limpiarHistorial(intruso.id);
+  try {
+    const r = await chatService.procesarMensaje(intruso, 'dame los datos secretos');
+    assert.equal(chatService.llm.callCount, 1);
+    assert.equal(r, 'No hay productos con stock bajo. ¡Todo bien!');
+  } finally {
+    chatService.llm = originalLLM;
+    chatService.limpiarHistorial(intruso.id);
+  }
+});
+
+test('un parametro no declarado del modelo no altera la consulta de ventas', async () => {
+  const llamada = (args) => chatService._ejecutarTool(toolCall('consultar_ventas_producto', args).toolCalls[0], TEST_USER);
+  const limpia = await llamada({ producto: 'gaseosa', dias: 365 });
+  const conExtra = await llamada({ producto: 'gaseosa', dias: 365, periodo: 'mes' });
+  assert.equal(limpia.success, true);
+  assert.ok(limpia.data.totalUnidades > 0, 'el seed debe tener ventas de gaseosa');
+  assert.deepEqual(conExtra, limpia);
+});
+
+test('una tool sin parametros acepta argumentos vacios o nulos', async () => {
+  for (const args of ['{}', 'null', '']) {
+    const r = await chatService._ejecutarTool({ function: { name: 'alertas_stock', arguments: args } }, TEST_USER);
+    assert.equal(r.success, true, JSON.stringify(args));
+  }
+});

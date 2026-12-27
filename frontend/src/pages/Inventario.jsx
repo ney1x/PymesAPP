@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { inventarioApi, productosApi, pymesApi } from '../api';
 import { useAsync } from '../hooks/useAsync';
 import { Spinner, ErrorBox, Badge, Modal, Button, IconButton, EmptyState } from '../components/ui';
-import { IconPlus, IconEdit, IconTrash, IconSearch, IconCheck, IconAlert, IconCamera, IconChevronLeft, IconChevronRight } from '../components/Icons';
+import { IconPlus, IconMinus, IconEdit, IconTrash, IconSearch, IconCheck, IconAlert, IconCamera, IconChevronLeft, IconChevronRight } from '../components/Icons';
 import { categoriasComunesPorTipo } from '../constants/categorias';
 import ImportarProductosModal from '../components/ImportarProductosModal';
 import BarcodeScannerModal from '../components/BarcodeScannerModal';
@@ -12,6 +12,7 @@ import { usePymeFilter } from '../context/PymeFilterContext';
 import { UNIDADES_PESO, UNIDADES_VOLUMEN, ETIQUETA_UNIDAD, formatDesdeBase, factorBase, aBase } from '../constants/unidades';
 import { BotonGenerarCodigo, ImprimirEtiqueta } from '../components/CodigoBarras';
 import EtiquetasModal from '../components/EtiquetasModal';
+import AjusteInventarioModal from '../components/AjusteInventarioModal';
 
 const PAGE_SIZE = 10;
 
@@ -50,6 +51,7 @@ export default function Inventario() {
   const [deleting, setDeleting] = useState(null);
   const [deleteError, setDeleteError] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
+  const [ajustando, setAjustando] = useState(null);
   const modalFormRef = useRef(null);
 
   const pymes = useAsync(() => pymesApi.list());
@@ -469,6 +471,11 @@ export default function Inventario() {
                         <td>
                           {puedeGestionarFila && (
                             <div className="row-actions">
+                              {puede(rol, 'modificarInventario') && (
+                                <IconButton variant="outline" label={`Registrar merma o ajuste de ${inv.producto.nombre}`} tooltip="Merma o ajuste" onClick={() => setAjustando(inv)}>
+                                  <IconMinus size={14} aria-hidden="true" />
+                                </IconButton>
+                              )}
                               <IconButton variant="outline" label={`Editar ${inv.producto.nombre}`} tooltip="Editar" onClick={() => openEdit(inv)}>
                                 <IconEdit size={14} aria-hidden="true" />
                               </IconButton>
@@ -509,6 +516,11 @@ export default function Inventario() {
                     </div>
                     {puedeGestionarFila && (
                       <div className="row-actions">
+                        {puede(rol, 'modificarInventario') && (
+                          <IconButton variant="outline" label={`Registrar merma o ajuste de ${inv.producto.nombre}`} tooltip="Merma o ajuste" onClick={() => setAjustando(inv)}>
+                            <IconMinus size={14} aria-hidden="true" />
+                          </IconButton>
+                        )}
                         <IconButton variant="outline" label={`Editar ${inv.producto.nombre}`} tooltip="Editar" onClick={() => openEdit(inv)}>
                           <IconEdit size={14} aria-hidden="true" />
                         </IconButton>
@@ -582,6 +594,16 @@ export default function Inventario() {
           <span>{toast.msg}</span>
         </div>
       )}
+
+      <AjusteInventarioModal
+        inventario={ajustando}
+        onClose={() => setAjustando(null)}
+        onGuardado={() => {
+          setAjustando(null);
+          showToast('Ajuste registrado');
+          run();
+        }}
+      />
 
       {/* Modal Confirmar eliminación */}
       <Modal open={!!deleting} title="Eliminar producto" onClose={() => setDeleting(null)}>

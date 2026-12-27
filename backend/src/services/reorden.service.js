@@ -49,6 +49,8 @@ const analizarProducto = async (producto, diasForecast = DIAS_FORECAST_DEFAULT) 
       codigo: producto.codigo,
       pymeId: producto.pymeId,
       unidadesPorCaja,
+      granel: !!producto.granel,
+      unidadVenta: producto.unidadVenta ?? null,
     },
     stockActual,
     leadTimeDias,

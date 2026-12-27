@@ -74,7 +74,6 @@ services:
         condition: service_healthy
     environment:
       PORT: 8000
-      MODEL_PATH: app/models/demanda_rf.joblib
       MIN_VENTAS_PARA_ML: 5
       HORIZONTE_DIAS: 7
       DB_HOST: mysql

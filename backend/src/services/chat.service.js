@@ -8,6 +8,19 @@ const reordenService = require('./reorden.service');
 const dashboardService = require('./dashboard.service');
 const ventasService = require('./ventas.service');
 const contabilidadService = require('./contabilidad.service');
+const { factorBase } = require('../lib/unidades.util');
+const { detectarPeriodo, quitarPeriodo } = require('../lib/periodoTexto.util');
+
+// Cantidad legible: "12 unidades" o, para granel (stock en g/ml), "59,3 lb".
+const numeroTexto = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+function cantidadTexto(valor, item) {
+  const f = item?.granel ? factorBase(item.unidadVenta) : null;
+  if (f) return `${numeroTexto(valor / f)} ${item.unidadVenta}`;
+  return `${valor} unidades`;
+}
+// Rankings de ventas.service: ya vienen en la unidad de venta.
+const unidadesRankingTexto = (item) =>
+  item.unidadVenta ? `${numeroTexto(item.unidades)} ${item.unidadVenta}` : `${item.unidades} unidades`;
 
 const SYSTEM_PROMPT = fs.readFileSync(
   path.join(__dirname, '..', 'chat', 'prompts', 'systemPrompt.md'),
@@ -202,6 +215,8 @@ async function tool_consultarStock({ user, producto }) {
     data: matches.map((m) => ({
       productoId: m.productoId,
       producto: m.producto.nombre,
+      granel: !!m.producto.granel,
+      unidadVenta: m.producto.unidadVenta ?? null,
       stockActual: m.stockActual,
       stockMinimo: m.stockMinimo,
       stockMaximo: m.stockMaximo,
@@ -223,6 +238,8 @@ async function tool_alertasStock({ user }) {
     success: true,
     data: inventarios.map((inv) => ({
       producto: inv.producto.nombre,
+      granel: !!inv.producto.granel,
+      unidadVenta: inv.producto.unidadVenta ?? null,
       stockActual: inv.stockActual,
       stockMinimo: inv.stockMinimo,
       deficit: inv.stockMinimo - inv.stockActual,
@@ -245,6 +262,8 @@ async function tool_predecirDemanda({ user, producto, dias = 7 }) {
     success: true,
     data: {
       producto: match.producto.nombre,
+      granel: !!match.producto.granel,
+      unidadVenta: match.producto.unidadVenta ?? null,
       productoId: match.productoId,
       horizonteDias: dias,
       demandaPredicha: prediccion.demandaPredicha,
@@ -252,9 +271,11 @@ async function tool_predecirDemanda({ user, producto, dias = 7 }) {
       metodo: prediccion.metodo,
       stockActual: match.stockActual,
       diasCobertura:
-        match.stockActual > 0
-          ? Math.floor(match.stockActual / (prediccion.demandaPredicha / dias))
-          : 0,
+        match.stockActual <= 0
+          ? 0
+          : prediccion.demandaPredicha > 0
+            ? Math.floor(match.stockActual / (prediccion.demandaPredicha / dias))
+            : null, // sin demanda esperada no hay cobertura que calcular
     },
   };
 }
@@ -270,6 +291,8 @@ async function tool_sugerirReorden({ user, diasForecast = 30 }) {
     success: true,
     data: sugerencias.map((s) => ({
       producto: s.producto.nombre,
+      granel: !!s.producto.granel,
+      unidadVenta: s.producto.unidadVenta ?? null,
       codigo: s.producto.codigo,
       stockActual: s.stockActual,
       stockMinimo: s.stockMinimo,
@@ -307,6 +330,8 @@ async function tool_infoProducto({ user, producto }) {
       id: p.id,
       nombre: p.nombre,
       codigo: p.codigo,
+      granel: !!p.granel,
+      unidadVenta: p.unidadVenta ?? null,
       descripcion: p.descripcion,
       precioVenta: p.precioVenta,
       costo: p.costo,
@@ -322,7 +347,7 @@ async function tool_infoProducto({ user, producto }) {
   };
 }
 
-async function tool_consultarVentasProducto({ user, producto, dias = 30 }) {
+async function tool_consultarVentasProducto({ user, producto, dias = 30, periodo = null }) {
   const productos = buscarProductosPorNombre(await productosService.list(user, {}), producto);
   const match = productos[0];
 
@@ -330,7 +355,8 @@ async function tool_consultarVentasProducto({ user, producto, dias = 30 }) {
     return { success: false, mensaje: `No encontre el producto "${producto}"` };
   }
 
-  const ventas = await ventasService.historialProducto(match.id, dias);
+  const periodoDias = periodo?.dias ?? dias;
+  const ventas = await ventasService.historialProducto(match.id, dias, periodo);
   const totalUnidades = ventas.reduce((sum, venta) => sum + venta.cantidad, 0);
   const totalIngresos = ventas.reduce((sum, venta) => sum + venta.total, 0);
 
@@ -339,11 +365,14 @@ async function tool_consultarVentasProducto({ user, producto, dias = 30 }) {
     data: {
       producto: match.nombre,
       productoId: match.id,
-      periodoDias: dias,
+      granel: !!match.granel,
+      unidadVenta: match.unidadVenta ?? null,
+      periodoDias,
+      periodoTexto: periodo?.etiqueta ?? null,
       totalUnidades,
       totalIngresos,
       numeroVentas: ventas.length,
-      promedioDiario: Number((totalUnidades / dias).toFixed(1)),
+      promedioDiario: Number((totalUnidades / periodoDias).toFixed(1)),
     },
   };
 }
@@ -435,6 +464,8 @@ async function tool_resumenDashboard({ user }) {
       topProductos: dashboard.topProductos.map((p) => ({
         id: p.id,
         nombre: p.nombre,
+        granel: p.granel,
+        unidadVenta: p.unidadVenta,
         ingresos: p.ingresos,
         unidades: p.unidades,
       })),
@@ -565,7 +596,7 @@ function detectarIntencion(mensaje) {
   if (detectarResumenDashboard(mensaje)) return 'dashboard_summary';
   if (esConsultaRankingVentas(normalized)) return direccionRanking(normalized) === 'MIN' ? 'bottom_product' : 'top_product';
   if (esConsultaRankingRentabilidad(normalized)) return direccionRanking(normalized) === 'MIN' ? 'bottom_profit_product' : 'top_profit_product';
-  if (/\b(productos?|articulos?)\b.*\b(reposicion|reponer|reordenar|bajo|minimo|criticos?)\b|\b(alertas?|reponer|reordenar|reposicion)\b|\bque\s+(?:deberia|debo|conviene)\s+comprar\b|\bque\s+productos?\s+(?:necesito|debo|deberia|conviene)\s+comprar\b/.test(normalized)) return 'reorder_alerts';
+  if (/\b(productos?|articulos?)\b.*\b(reposicion|reponer|reordenar|bajo|minimo|criticos?)\b|\b(alertas?|reponer|reordenar|reposicion)\b|\bque\s+(?:deberia|debo|conviene)\s+(?:comprar|pedir)\b|\bque\s+productos?\s+(?:necesito|debo|deberia|conviene)\s+(?:comprar|pedir)\b|\b(?:lista|sugerencia)\s+de\s+(?:compras?|pedido)\b/.test(normalized)) return 'reorder_alerts';
   if (esDecisionCompra(mensaje)) return 'purchase_decision';
   if (detectarConsultaVentasHistoricas(mensaje) || /\b(como estan|resumen de)\b.*\bventas?\b/.test(normalized) || /\b(cuanto|cuanta|cuantos|cuantas)\b.*\b(vendi|vendio|ventas?)\b/.test(normalized)) return 'sales_summary';
   if (detectarConsultaPrediccion(mensaje)) return 'prediction_query';
@@ -672,8 +703,9 @@ function formatearDecisionCompra(result, params) {
 
   const data = result.data;
   const decision = data.comprar ? 'Sí, conviene comprar más' : 'No, no es necesario comprar más ahora';
-  const cantidad = data.comprar ? ` Cantidad sugerida: ${data.cantidad} unidades.` : '';
-  return `${decision} de ${data.producto.nombre}. Stock actual: ${data.stockActual}. Punto de reorden: ${data.puntoReorden}. Demanda estimada para ${data.diasForecast} días: ${data.demandaPredicha} unidades.${cantidad}`;
+  const cant = (v) => cantidadTexto(v, data.producto);
+  const cantidad = data.comprar ? ` Cantidad sugerida: ${cant(data.cantidad)}.` : '';
+  return `${decision} de ${data.producto.nombre}. Stock actual: ${cant(data.stockActual)}. Punto de reorden: ${cant(Math.round(data.puntoReorden))}. Demanda estimada para ${data.diasForecast} días: ${cant(data.demandaPredicha)}.${cantidad}`;
 }
 
 function formatearResumenContabilidad(result) {
@@ -695,6 +727,11 @@ function formatearResumenContabilidad(result) {
   return lines.join('\n');
 }
 
+// "3/10" por pieza; a granel "1 lb/2 lb" (el stock está en g/ml).
+const stockResumen = (item) => (item.granel
+  ? `${cantidadTexto(item.stockActual, item)}/${cantidadTexto(item.stockMinimo, item)}`
+  : `${item.stockActual}/${item.stockMinimo}`);
+
 function formatearResumenDashboard(result) {
   if (!result?.success) return result?.mensaje || 'No pude obtener el resumen en este momento.';
 
@@ -705,11 +742,11 @@ function formatearResumenDashboard(result) {
   ];
 
   if (alertasStock.length > 0) {
-    lines.push(`Reponer ahora: ${alertasStock.slice(0, 3).map((item) => `${item.producto} (${item.stockActual}/${item.stockMinimo})`).join(', ')}.`);
+    lines.push(`Reponer ahora: ${alertasStock.slice(0, 3).map((item) => `${item.producto ?? item.nombre} (${stockResumen(item)})`).join(', ')}.`);
   }
 
   if (topProductos.length > 0) {
-    lines.push(`Más vendido: ${topProductos[0].nombre || 'Producto'} con ${topProductos[0].unidades} unidades.`);
+    lines.push(`Más vendido: ${topProductos[0].nombre || 'Producto'} con ${cantidadTexto(topProductos[0].unidades, topProductos[0])}.`);
   }
 
   if (rankingRentabilidad.length > 0) {
@@ -814,7 +851,8 @@ const STOPWORDS_PRODUCTO = new Set([
   'vendido', 'vendi', 'vendio', 'vendieron', 'ventas', 'venta', 'deberia',
   'debo', 'conviene', 'necesito', 'comprar', 'reponer', 'reordenar', 'productos',
   'producto', 'necesitan', 'necesito', 'como', 'estan', 'mis', 'nuevo', 'nueva',
-  'repetir', 'otra', 'otro', 'vez',
+  'repetir', 'otra', 'otro', 'vez', 'ver', 'dame', 'muestrame', 'hice', 'hicimos',
+  'hubo', 'tuve', 'tuvo', 'fueron',
 ]);
 
 const INVALID_PRODUCT_QUERIES = new Set([
@@ -898,8 +936,10 @@ function productoDesdeResultado(toolName, result) {
 }
 
 function limpiarProducto(producto) {
-  const normalized = normalizarTexto(producto || '')
-    .replace(/[?.!,;:]+$/g, '')
+  // "hoy", "este mes" o "en total" acompañan la pregunta, no son el producto.
+  const normalized = quitarPeriodo(normalizarTexto(producto || '').replace(/[?.!,;:]+$/g, ''))
+    .replace(/\b(?:en total|totales)\b/g, ' ')
+    .trim()
     .replace(/^(?:de|del|para|el|la|los|las|y)\s+/, '')
     .trim();
   if (!normalized || normalized.length > 80) return null;
@@ -944,7 +984,7 @@ function extraerProductoVentas(mensaje) {
   const normalized = normalizarTexto(mensaje)
     .replace(/[?.!,;:]+$/g, '')
     .trim();
-  const match = normalized.match(/\b(?:ventas?|vendido|vendida|vendidos|vendidas|vendi|vendio|vendieron)\s+(?:de\s+)?(.+)$/);
+  const match = normalized.match(/\b(?:ventas?|vendido|vendida|vendidos|vendidas|vendi|vendio|vendieron)\s+(?:(?:tuvo|hubo)\s+)?(?:de\s+)?(.+)$/);
   if (!match?.[1]) return null;
   const producto = match[1]
     .replace(/\s+(?:en|durante|del|de)?\s*(?:el|la)?\s*(?:ultimo|ultima|pasado|pasada|mes|semana|ayer).*$/i, '')
@@ -952,13 +992,28 @@ function extraerProductoVentas(mensaje) {
   return limpiarProducto(producto);
 }
 
+// "¿Por qué bajaron mis ventas?": pide una causa, no un dato.
+const esPreguntaCausal = (mensaje) => /^(?:y\s+)?por\s?que\b/.test(normalizarTexto(mensaje));
+
+// Período de una consulta de ventas totales ("cuanto vendi hoy / en total").
+function periodoVentas(mensaje) {
+  const normalized = normalizarTexto(mensaje);
+  return detectarPeriodo(normalized)
+    || (/\ben total\b/.test(normalized) ? detectarPeriodo('ultimos 30 dias') : null);
+}
+
 function extraerProductoExplicito(mensaje, intent) {
+  if (intent === 'SALES' && esPreguntaCausal(mensaje)) {
+    // El resto de la frase es la pregunta: solo "de X" nombra un producto.
+    return limpiarProducto(normalizarTexto(mensaje).match(/\b(?:de|del)\s+(.+)$/)?.[1]);
+  }
   if (intent === 'STOCK') return limpiarProducto(extraerProductoStock(mensaje) || extraerProductoPorRuido(mensaje));
-  if (intent === 'SALES') return limpiarProducto(
-    extraerProductoVentas(mensaje)
-      || extraerProductoVentasHistoricas(mensaje)
-      || extraerProductoPorRuido(mensaje)
-  );
+  if (intent === 'SALES') {
+    const sinPeriodo = quitarPeriodo(normalizarTexto(mensaje));
+    return limpiarProducto(
+      extraerProductoVentas(sinPeriodo) || extraerProductoPorRuido(sinPeriodo)
+    );
+  }
   if (intent === 'REORDER') return limpiarProducto(extraerProductoDecision(mensaje));
   if (intent === 'PREDICTION') return limpiarProducto(detectarConsultaPrediccion(mensaje)?.producto);
   if (intent === 'PRODUCT_INFO') return limpiarProducto(extraerProductoPorRuido(mensaje));
@@ -1022,7 +1077,11 @@ function interpretarMensaje(mensajeOriginal, context = {}) {
   const intent = inheritsIntent ? lastIntent : current.intent;
   const canUseContextProduct = ['STOCK', 'SALES', 'PREDICTION', 'PRODUCT_INFO'].includes(intent)
     || (intent === 'REORDER' && (current.detected === 'purchase_decision' || inheritsIntent));
-  const contextualProduct = !explicitProduct && canUseContextProduct
+  const causal = intent === 'SALES' && esPreguntaCausal(mensaje);
+  // "cuanto vendi hoy" pregunta por todo el negocio; "y cuanto vendi hoy?"
+  // sigue hablando del producto del turno anterior.
+  const ventasDelNegocio = intent === 'SALES' && (causal || (!continuation && Boolean(periodoVentas(mensaje))));
+  const contextualProduct = !explicitProduct && canUseContextProduct && !ventasDelNegocio
     ? lastProduct
     : null;
   const productName = explicitProduct || contextualProduct || null;
@@ -1037,6 +1096,7 @@ function interpretarMensaje(mensajeOriginal, context = {}) {
     productSource,
     intentSource: inheritsIntent ? 'context' : 'explicit',
     continuation,
+    causal,
     productExtraction: explicitProduct || null,
     scope: intent === 'REORDER' ? (productName ? 'PRODUCT' : 'GLOBAL')
       : (RANKING_INTENTS.has(intent) || PROFIT_INTENTS.has(intent) ? 'GLOBAL' : null),
@@ -1245,6 +1305,12 @@ function detectarConsultaPrediccion(mensaje) {
   return { producto, dias };
 }
 
+function formatearVentasPeriodo(total, periodo) {
+  if (!total) return 'No tienes permiso para ver las ventas de este negocio.';
+  if (total.numeroVentas === 0) return `${periodo.etiqueta} no hay ventas registradas.`;
+  return `${periodo.etiqueta} vendiste $${total.ingresos} en ${total.numeroVentas} ${total.numeroVentas === 1 ? 'venta' : 'ventas'}.`;
+}
+
 function formatearResultadoTool(toolName, result, params = {}) {
   if (!result?.success) {
     if (result?.ambiguous) {
@@ -1268,7 +1334,10 @@ function formatearResultadoTool(toolName, result, params = {}) {
 
   if (toolName === 'predecir_demanda') {
     const data = result.data;
-    return `Para ${data.producto}, la prediccion para los proximos ${data.horizonteDias} dias es de ${data.demandaPredicha} unidades. Stock actual: ${data.stockActual}. Cobertura estimada: ${data.diasCobertura} dias. Confianza: ${data.nivelConfianza}.`;
+    if (!(data.demandaPredicha > 0)) {
+      return `Para ${data.producto} no se esperan ventas en los proximos ${data.horizonteDias} dias. Stock actual: ${cantidadTexto(data.stockActual, data)}. Confianza: ${data.nivelConfianza}.`;
+    }
+    return `Para ${data.producto}, la prediccion para los proximos ${data.horizonteDias} dias es de ${cantidadTexto(data.demandaPredicha, data)}. Stock actual: ${cantidadTexto(data.stockActual, data)}. Cobertura estimada: ${data.diasCobertura} dias. Confianza: ${data.nivelConfianza}.`;
   }
 
   if (toolName === 'consultar_stock') {
@@ -1276,24 +1345,27 @@ function formatearResultadoTool(toolName, result, params = {}) {
     if (items.length === 1) {
       const item = items[0];
       const estado = item.alerta ? ' Esta por debajo del minimo.' : '';
-      return `Tienes ${item.stockActual} unidades de ${item.producto}. Stock minimo: ${item.stockMinimo}.${estado}`;
+      return `Tienes ${cantidadTexto(item.stockActual, item)} de ${item.producto}. Stock minimo: ${cantidadTexto(item.stockMinimo, item)}.${estado}`;
     }
 
     return items
       .map((item) => {
         const estado = item.alerta ? ' bajo minimo' : ' ok';
-        return `${item.producto}: ${item.stockActual} unidades (minimo ${item.stockMinimo}, ${estado})`;
+        return `${item.producto}: ${cantidadTexto(item.stockActual, item)} (minimo ${cantidadTexto(item.stockMinimo, item)}, ${estado})`;
       })
       .join('\n');
   }
 
   if (toolName === 'consultar_ventas_producto') {
     const data = result.data;
+    const periodo = data.periodoTexto || `En los ultimos ${data.periodoDias} dias`;
     if (data.totalUnidades === 0) {
-      return `No hay ventas registradas de ${data.producto} en los ultimos ${data.periodoDias} dias.`;
+      return `No hay ventas registradas de ${data.producto} ${periodo.charAt(0).toLowerCase()}${periodo.slice(1)}.`;
     }
 
-    return `En los ultimos ${data.periodoDias} dias se vendieron ${data.totalUnidades} unidades de ${data.producto}, por un total de $${data.totalIngresos}. Promedio diario: ${data.promedioDiario} unidades.`;
+    // En un solo día el promedio diario repetiría el total.
+    const promedio = data.periodoDias > 1 ? ` Promedio diario: ${cantidadTexto(data.promedioDiario, data)}.` : '';
+    return `${periodo} se vendieron ${cantidadTexto(data.totalUnidades, data)} de ${data.producto}, por un total de $${data.totalIngresos}.${promedio}`;
   }
 
   if (toolName === 'producto_mas_vendido') {
@@ -1301,10 +1373,10 @@ function formatearResultadoTool(toolName, result, params = {}) {
     const alcance = categoria ? ` en la categoria "${categoria}"` : '';
     const periodo = dias ? ` en los ultimos ${dias} dias` : '';
     const resto = ranking.slice(1, 3)
-      .map((item) => `${item.nombre} (${item.unidades})`)
+      .map((item) => `${item.nombre} (${unidadesRankingTexto(item)})`)
       .join(', ');
     const siguientes = resto ? ` Le siguen: ${resto}.` : '';
-    return `El producto mas vendido${alcance}${periodo} es ${top.nombre}, con ${top.unidades} unidades vendidas ($${top.ingresos} en ingresos).${siguientes}`;
+    return `El producto mas vendido${alcance}${periodo} es ${top.nombre}, con ${unidadesRankingTexto(top)} vendidas ($${top.ingresos} en ingresos).${siguientes}`;
   }
 
   if (toolName === 'producto_menos_vendido') {
@@ -1312,10 +1384,10 @@ function formatearResultadoTool(toolName, result, params = {}) {
     const alcance = categoria ? ` en la categoria "${categoria}"` : '';
     const periodo = dias ? ` en los ultimos ${dias} dias` : '';
     const resto = ranking.slice(1, 3)
-      .map((item) => `${item.nombre} (${item.unidades})`)
+      .map((item) => `${item.nombre} (${unidadesRankingTexto(item)})`)
       .join(', ');
     const siguientes = resto ? ` Le siguen: ${resto}.` : '';
-    return `El producto menos vendido${alcance}${periodo} es ${bottom.nombre}, con ${bottom.unidades} unidades vendidas ($${bottom.ingresos} en ingresos).${siguientes}`;
+    return `El producto menos vendido${alcance}${periodo} es ${bottom.nombre}, con ${unidadesRankingTexto(bottom)} vendidas ($${bottom.ingresos} en ingresos).${siguientes}`;
   }
 
   if (toolName === 'producto_mas_rentable') {
@@ -1326,7 +1398,7 @@ function formatearResultadoTool(toolName, result, params = {}) {
       .map((item) => `${item.nombre} ($${item.margen})`)
       .join(', ');
     const siguientes = resto ? ` Le siguen: ${resto}.` : '';
-    return `El producto mas rentable${alcance}${periodo} es ${top.nombre}, con un margen de $${top.margen} (${top.margenPorcentual}% sobre ${top.unidades} unidades vendidas).${siguientes}`;
+    return `El producto mas rentable${alcance}${periodo} es ${top.nombre}, con un margen de $${top.margen} (${top.margenPorcentual}% sobre ${unidadesRankingTexto(top)} vendidas).${siguientes}`;
   }
 
   if (toolName === 'producto_menos_rentable') {
@@ -1337,7 +1409,7 @@ function formatearResultadoTool(toolName, result, params = {}) {
       .map((item) => `${item.nombre} ($${item.margen})`)
       .join(', ');
     const siguientes = resto ? ` Le siguen: ${resto}.` : '';
-    return `El producto menos rentable${alcance}${periodo} es ${bottom.nombre}, con un margen de $${bottom.margen} (${bottom.margenPorcentual}% sobre ${bottom.unidades} unidades vendidas).${siguientes}`;
+    return `El producto menos rentable${alcance}${periodo} es ${bottom.nombre}, con un margen de $${bottom.margen} (${bottom.margenPorcentual}% sobre ${unidadesRankingTexto(bottom)} vendidas).${siguientes}`;
   }
 
   if (toolName === 'sugerir_reorden') {
@@ -1345,7 +1417,7 @@ function formatearResultadoTool(toolName, result, params = {}) {
     if (items.length === 0) return result.mensaje || 'No hay productos que necesiten reposición en este momento.';
     return items
       .slice(0, 10)
-      .map((item) => `${item.producto}: stock ${item.stockActual}, ${item.stockMinimo != null ? `mínimo ${item.stockMinimo}, ` : ''}cantidad sugerida ${item.cantidadSugerida}.`)
+      .map((item) => `${item.producto}: stock ${cantidadTexto(item.stockActual, item)}, ${item.stockMinimo != null ? `mínimo ${cantidadTexto(item.stockMinimo, item)}, ` : ''}cantidad sugerida ${cantidadTexto(item.cantidadSugerida, item)}.`)
       .join('\n');
   }
 
@@ -1365,7 +1437,7 @@ function formatearResultadoTool(toolName, result, params = {}) {
     if (items.length === 0) return result.mensaje || 'No hay productos con stock bajo. ¡Todo bien!';
     return items
       .slice(0, 10)
-      .map((item) => `${item.producto}: ${item.stockActual} unidades (mínimo ${item.stockMinimo}, faltan ${item.deficit}).`)
+      .map((item) => `${item.producto}: ${cantidadTexto(item.stockActual, item)} (mínimo ${cantidadTexto(item.stockMinimo, item)}, faltan ${cantidadTexto(item.deficit, item)}).`)
       .join('\n');
   }
 
@@ -1374,7 +1446,7 @@ function formatearResultadoTool(toolName, result, params = {}) {
     if (items.length === 0) return result.mensaje || 'No pude obtener la información de ese producto.';
     return items
       .slice(0, 5)
-      .map((p) => `${p.nombre} (${p.codigo}): precio $${p.precioVenta}, costo $${p.costo}, margen $${p.margen}. Stock: ${p.stockActual} (mínimo ${p.stockMinimo}).${p.categoria ? ` Categoría: ${p.categoria}.` : ''}${p.proveedor ? ` Proveedor: ${p.proveedor}.` : ''}`)
+      .map((p) => `${p.nombre} (${p.codigo}): precio $${p.precioVenta}, costo $${p.costo}, margen $${p.margen}. Stock: ${p.granel ? cantidadTexto(p.stockActual, p) : p.stockActual} (mínimo ${p.granel ? cantidadTexto(p.stockMinimo, p) : p.stockMinimo}).${p.categoria ? ` Categoría: ${p.categoria}.` : ''}${p.proveedor ? ` Proveedor: ${p.proveedor}.` : ''}`)
       .join('\n');
   }
 
@@ -1786,10 +1858,21 @@ class ChatService {
     }
 
     if (interpretation.intent === 'SALES') {
-      const salesQuery = interpretation.productName ? {
-        producto: interpretation.productName,
-        dias: detectarDiasPeriodo(mensaje) || 30,
-      } : null;
+      const periodo = periodoVentas(mensaje);
+      const salesQuery = interpretation.productName ? { producto: interpretation.productName, periodo } : null;
+      if (!salesQuery && interpretation.causal) {
+        const respuesta = 'Todavía no puedo analizar por qué cambian tus ventas. Sí puedo decirte cuánto vendiste hoy, esta semana o este mes, o las ventas de un producto.';
+        this._saveDirectExchange(user.id, mensaje, respuesta);
+        return respuesta;
+      }
+      if (!salesQuery && periodo) {
+        const respuesta = formatearVentasPeriodo(await ventasService.totalPeriodo(user, periodo), periodo);
+        // Sin producto: "y ayer?" hereda la consulta de ventas del negocio.
+        this.productContext.set(user.id, { id: null, nombre: null, intent: 'SALES', tool: null });
+        this._saveDirectExchange(user.id, mensaje, respuesta);
+        console.log(`[CHAT] tool: ventas_periodo | ollama: 0ms | total: ${Date.now() - requestStartedAt}ms`);
+        return respuesta;
+      }
       if (!salesQuery) {
         const respuesta = '¿De qué producto quieres consultar las ventas?';
         this._saveDirectExchange(user.id, mensaje, respuesta);
@@ -1807,7 +1890,7 @@ class ChatService {
 
     if (interpretation.intent === 'PREDICTION') {
       if (!interpretation.productName) {
-        const respuesta = 'Â¿De quÃ© producto quieres predecir la demanda?';
+        const respuesta = '¿De qué producto quieres predecir la demanda?';
         this._saveDirectExchange(user.id, mensaje, respuesta);
         return respuesta;
       }
@@ -1851,7 +1934,7 @@ class ChatService {
   }
 
   async _ejecutarTool(toolCall, user) {
-    const { name, arguments: args } = toolCall.function;
+    const { name } = toolCall.function;
     const handler = TOOL_MAP[name];
 
     if (!handler) {
@@ -1859,20 +1942,30 @@ class ChatService {
     }
 
     try {
-      const params = JSON.parse(args);
-      return await handler({ user, ...params });
+      // `user` va al final: es el autenticado y nada del modelo puede pisarlo.
+      return await handler({ ...this._parseToolArguments(toolCall), user });
     } catch (err) {
       console.error(`[chat] Error en tool ${name}:`, err);
       return { success: false, error: err.message };
     }
   }
 
+  // Los argumentos los escribe el modelo a partir del mensaje del usuario: no
+  // son de confianza. Solo pasan los parámetros declarados en la herramienta;
+  // `user`, `pymeId` o cualquier otro campo inventado se descarta.
   _parseToolArguments(toolCall) {
+    const { name, arguments: args } = toolCall.function;
+    const definicion = TOOL_DEFINITIONS.find((t) => t.function.name === name);
+    const declarados = Object.keys(definicion?.function.parameters.properties ?? {});
+    let recibidos;
     try {
-      return JSON.parse(toolCall.function.arguments || '{}');
+      recibidos = JSON.parse(args || '{}') ?? {};
     } catch {
       return {};
     }
+    return Object.fromEntries(
+      declarados.filter((k) => Object.hasOwn(recibidos, k)).map((k) => [k, recibidos[k]])
+    );
   }
 
   limpiarHistorial(userId) {

@@ -1,80 +1,56 @@
-"""Entrenamiento del modelo de predicción de demanda (Random Forest).
+"""Reporte fuera de línea: qué método elegiría el motor para cada producto.
+
+Ya no hay un modelo global que entrenar: el predictor elige y entrena por
+producto en cada consulta (app/models/seleccion.py). Este script corre esa
+misma selección sobre un CSV de ventas y muestra, por producto, el método
+elegido, su error medido y el pronóstico.
+
+La versión anterior juntaba las ventas de todos los productos en una sola
+serie y entrenaba un Random Forest con la demanda total de la tienda, que
+luego se aplicaba a cada producto: escala equivocada.
 
 Uso:
-    python -m app.models.trainer --data data/raw/ventas.csv --out app/models/demanda_rf.joblib
+    python -m app.models.trainer --data data/raw/ventas.csv [--horizonte 7] [--sin-rf]
 
-El CSV debe tener las columnas: fecha,producto_id,cantidad,precio_unitario,costo_unitario
+El CSV debe tener las columnas: fecha,producto_id,cantidad
 """
 
 import argparse
-import os
-from datetime import datetime
+from datetime import date
 
-import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.model_selection import cross_val_score
 
-from .features import build_daily_series, build_dataset
-
-MIN_SAMPLES = 10
+from .features import build_daily_series
+from . import seleccion
 
 
-def train(ventas_df, horizonte=7):
-    """Entrena un RandomForest con las ventas de un producto y devuelve (modelo, métricas)."""
-    historico = ventas_df.to_dict("records")
-    serie = build_daily_series(historico)
-
-    X, y = build_dataset(serie, horizonte=horizonte)
-    if len(X) < MIN_SAMPLES:
-        raise ValueError(
-            f"Datos insuficientes: se necesitan al menos {MIN_SAMPLES} filas, hay {len(X)}"
-        )
-
-    X = pd.DataFrame(X)
-    modelo = RandomForestRegressor(
-        n_estimators=200,
-        max_depth=10,
-        random_state=42,
-        n_jobs=-1,
-    )
-    modelo.fit(X, y)
-
-    try:
-        r2 = cross_val_score(modelo, X, y, cv=min(5, len(X)), scoring="r2").mean()
-    except Exception:
-        r2 = float("nan")
-
-    return modelo, {"r2": float(r2), "n_muestras": len(X), "entrenado": datetime.utcnow().isoformat()}
+def reporte(ventas_df, horizonte=7, usar_rf=True, hasta=None):
+    filas = []
+    for producto, df in ventas_df.groupby("producto_id"):
+        hist = [{"fecha": str(f)[:10], "cantidad": float(c)} for f, c in zip(df["fecha"], df["cantidad"])]
+        fin = hasta or max(date.fromisoformat(h["fecha"]) for h in hist)
+        serie = build_daily_series(hist, hasta=fin)
+        d = np.array([s["demanda"] for s in serie], dtype=float)
+        try:
+            r = seleccion.pronosticar(d, date.fromisoformat(serie[-1]["fecha"]), horizonte, usar_rf=usar_rf)
+            filas.append({"producto_id": producto, "metodo": r["metodo"], "wape_backtest": round(r["wape"], 3),
+                          "confianza": seleccion.confianza_desde_error(r["wape"], r["origenes"]),
+                          f"demanda_{horizonte}d": round(r["demanda"], 1)})
+        except ValueError as err:
+            filas.append({"producto_id": producto, "metodo": "historial_corto", "detalle": str(err)})
+    return pd.DataFrame(filas)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Entrena el modelo de demanda")
+    parser = argparse.ArgumentParser(description="Reporte de selección de método por producto")
     parser.add_argument("--data", required=True, help="Ruta al CSV de ventas")
-    parser.add_argument("--out", default="app/models/demanda_rf.joblib", help="Ruta de salida")
     parser.add_argument("--horizonte", type=int, default=7, help="Días a predecir")
+    parser.add_argument("--sin-rf", action="store_true", help="No probar Random Forest (más rápido)")
     args = parser.parse_args()
 
     df = pd.read_csv(args.data, parse_dates=["fecha"])
-    modelo, metricas = train(df, horizonte=args.horizonte)
-
-    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-    joblib.dump(
-        {
-            "modelo": modelo,
-            "metricas": metricas,
-            "columnas": [
-                "dia_semana", "dia_mes", "mes",
-                "lag_1", "lag_2", "lag_3", "lag_7",
-                "media_7", "media_14", "dias_sin_venta",
-            ],
-        },
-        args.out,
-    )
-
-    print(f"Modelo guardado en {args.out}")
-    print(f"Métricas: R² = {metricas['r2']:.3f}, muestras = {metricas['n_muestras']}")
+    print(reporte(df, args.horizonte, usar_rf=not args.sin_rf).to_string(index=False))
 
 
 if __name__ == "__main__":

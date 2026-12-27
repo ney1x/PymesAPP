@@ -104,14 +104,56 @@ model prediccion {
   rentabilidadPredicha Float
   horizonteDias        Int      @default(7)
   estado               String   @default("PENDIENTE")
+  // Método que usó el servicio de ML (auto_promedio_movil_28, heuristica…):
+  // el panel de Rendimiento mide la precisión por método.
+  metodo               String?
   createdAt            DateTime @default(now())
   producto             producto @relation(fields: [productoId], references: [id], map: "Prediccion_productoId_fkey")
 
   @@index([productoId, fecha], map: "Prediccion_productoId_fecha_idx")
+  @@index([productoId, createdAt], map: "Prediccion_productoId_createdAt_idx")
+}
+
+// Stock de cada producto al cierre de cada día (hora de Colombia). Se
+// actualiza cada vez que el stock cambia (venta, edición, ajuste, alta), así
+// que el valor del día es el último del día; los días sin movimiento heredan
+// el anterior. Sirve para medir días sin existencias en el panel de
+// Rendimiento, sin depender de que alguien entre a la base de datos.
+model stock_diario {
+  id         Int      @id @default(autoincrement())
+  productoId Int
+  pymeId     Int
+  sedeId     Int?
+  fecha      String   @db.VarChar(10) // YYYY-MM-DD
+  stock      Int
+  updatedAt  DateTime @updatedAt
+  producto   producto @relation(fields: [productoId], references: [id], onDelete: Cascade)
+
+  @@unique([productoId, fecha])
+  @@index([pymeId, fecha])
+}
+
+// Salidas y entradas de inventario que no son ventas, con su motivo. Las de
+// motivo VENCIDO / DANADO / PERDIDA son la merma que mide el panel.
+model ajuste_inventario {
+  id              Int      @id @default(autoincrement())
+  pymeId          Int
+  sedeId          Int?
+  productoId      Int
+  cantidad        Int // con signo: negativo = sale del inventario
+  motivo          String // VENCIDO | DANADO | PERDIDA | CONTEO | ENTRADA
+  nota            String?
+  costoUnitario   Float // costo del producto al momento del ajuste
+  fecha           DateTime @default(now())
+  registradoPorId Int?
+  producto        producto @relation(fields: [productoId], references: [id], onDelete: Cascade)
+
+  @@index([pymeId, fecha])
+  @@index([productoId, fecha])
 }
 
 model producto {
-  id              Int          @id @default(autoincrement())
+  id              Int                 @id @default(autoincrement())
   pymeId          Int
   sedeId          Int?
   nombre          String
@@ -120,16 +162,16 @@ model producto {
   categoria       String?
   precioVenta     Float
   costo           Float
-  leadTimeDias    Int          @default(7)
-  stockSeguridad  Int          @default(0)
-  estado          String       @default("ACTIVO")
+  leadTimeDias    Int                 @default(7)
+  stockSeguridad  Int                 @default(0)
+  estado          String              @default("ACTIVO")
   // Venta a granel (peso o volumen). Si `granel` es true el producto se
   // vende por medida (kg, libra, onza, g / L, ml) o por importe ($X): el
   // stock e `venta.cantidad` cuentan SIEMPRE en la unidad base (gramos para
   // peso, mililitros para volumen), como entero, y `precioVenta` se
   // interpreta como precio por `unidadVenta` (por libra, por kg, por litro…).
   // Excluyente con la presentación en caja.
-  granel          Boolean      @default(false)
+  granel          Boolean             @default(false)
   unidadVenta     String? // kg | lb | oz | g | L | ml  (solo si granel)
   // Presentación en caja (opcional). Si `unidadesPorCaja` está seteado (>=2)
   // el producto se puede vender suelto Y por caja: el stock sigue siendo uno
@@ -140,12 +182,14 @@ model producto {
   codigoCaja      String?
   precioCaja      Float?
   costoCaja       Float?
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
   inventario      inventario?
   predicciones    prediccion[]
-  pyme            pyme         @relation(fields: [pymeId], references: [id], map: "Producto_pymeId_fkey")
-  sede            sede?        @relation(fields: [sedeId], references: [id], map: "Producto_sedeId_fkey")
+  stockDiario     stock_diario[]
+  ajustes         ajuste_inventario[]
+  pyme            pyme                @relation(fields: [pymeId], references: [id], map: "Producto_pymeId_fkey")
+  sede            sede?               @relation(fields: [sedeId], references: [id], map: "Producto_sedeId_fkey")
   ventas          venta[]
 
   @@unique([pymeId, codigo], map: "Producto_pymeId_codigo_key")
@@ -172,25 +216,28 @@ model productos {
 }
 
 model pyme {
-  id          Int              @id @default(autoincrement())
-  nombre      String
-  tipo        String           @default("MINIMARKET")
-  sector      String?
-  ciudad      String?
-  direccion   String?
-  telefono    String?
-  descripcion String?
-  userId      Int
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
-  productos   producto[]
-  sedes       sede[]
-  membresias  pyme_membresia[]
-  mensajes    mensaje[]
-  user        user             @relation(fields: [userId], references: [id], map: "Pyme_userId_fkey")
-  ventas      venta[]
-  facturas    factura[]
-  gastos      gasto[]
+  id           Int              @id @default(autoincrement())
+  nombre       String
+  tipo         String           @default("MINIMARKET")
+  sector       String?
+  ciudad       String?
+  direccion    String?
+  telefono     String?
+  descripcion  String?
+  userId       Int
+  // Inicio del piloto de medición: el panel de Rendimiento solo cuenta lo
+  // registrado desde esta fecha (deja fuera datos de ejemplo o de prueba).
+  pilotoInicio DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  productos    producto[]
+  sedes        sede[]
+  membresias   pyme_membresia[]
+  mensajes     mensaje[]
+  user         user             @relation(fields: [userId], references: [id], map: "Pyme_userId_fkey")
+  ventas       venta[]
+  facturas     factura[]
+  gastos       gasto[]
 
   @@index([userId], map: "Pyme_userId_idx")
 }

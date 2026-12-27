@@ -10,14 +10,27 @@ A partir de la serie diaria de unidades vendidas se construyen:
 import numpy as np
 
 
-def build_daily_series(historical, fecha_key="fecha", cantidad_key="cantidad"):
+def build_daily_series(historical, fecha_key="fecha", cantidad_key="cantidad", hasta=None):
     """Convierte el histórico de ventas en una serie diaria de demanda.
 
     `historical` es una lista de dicts con al menos `fecha` (ISO) y `cantidad`.
     Los días sin ventas se rellenan con 0.
+
+    `hasta` (date) extiende la serie con ceros hasta ese día. Sin él la serie
+    termina en la última venta, y un producto que lleva días sin venderse
+    parece seguir vendiéndose: todos los motores lo sobreestiman.
     """
     if not historical:
         return []
+    if hasta is not None:
+        from datetime import date, timedelta
+
+        serie = build_daily_series(historical, fecha_key, cantidad_key)
+        actual = date.fromisoformat(serie[-1]["fecha"]) + timedelta(days=1)
+        while actual <= hasta:
+            serie.append({"fecha": actual.isoformat(), "demanda": 0})
+            actual += timedelta(days=1)
+        return serie
 
     fechas = {}
     for venta in historical:
@@ -87,7 +100,13 @@ def make_row(serie, i, lags=(1, 2, 3, 7), ventanas=(7, 14)):
 
 
 def build_dataset(serie, horizonte=7, lags=(1, 2, 3, 7), ventanas=(7, 14)):
-    """Crea X (features por día) e y (demanda de los próximos `horizonte` días)."""
+    """Crea X (features por día) e y (demanda de los próximos `horizonte` días).
+
+    Versión histórica, ya no la usa el predictor: la media móvil incluye el
+    primer día que se quiere predecir (fuga de información). Se conserva
+    porque evaluacion/evaluar_tienda.py la usa para mostrar el efecto de esa
+    fuga. El Random Forest actual está en app/models/seleccion.py.
+    """
     X, y = [], []
     demanda = [s["demanda"] for s in serie]
     n = len(serie)

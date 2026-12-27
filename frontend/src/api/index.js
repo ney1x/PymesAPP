@@ -11,12 +11,21 @@ export const authApi = {
   verifyEmail: (data) => client.post('/auth/verify-email', data),
 };
 
+// Crear/borrar/abandonar una PYME o aceptar una invitación cambia los roles
+// del usuario: el menú (Layout) escucha este evento y recarga sus pestañas.
+export const PYMES_CAMBIARON = 'pymes-cambiaron';
+const avisarPymes = async (promesa) => {
+  const res = await promesa;
+  window.dispatchEvent(new Event(PYMES_CAMBIARON));
+  return res;
+};
+
 export const pymesApi = {
   list: (params) => client.get('/pymes', { params }),
-  create: (data) => client.post('/pymes', data),
-  update: (id, data) => client.put(`/pymes/${id}`, data),
-  remove: (id) => client.delete(`/pymes/${id}`),
-  leave: (id) => client.delete(`/pymes/${id}/membresia`),
+  create: (data) => avisarPymes(client.post('/pymes', data)),
+  update: (id, data) => avisarPymes(client.put(`/pymes/${id}`, data)),
+  remove: (id) => avisarPymes(client.delete(`/pymes/${id}`)),
+  leave: (id) => avisarPymes(client.delete(`/pymes/${id}/membresia`)),
   miembros: {
     list: (pymeId) => client.get(`/pymes/${pymeId}/miembros`),
     invite: (pymeId, data) => client.post(`/pymes/${pymeId}/miembros`, data),
@@ -37,7 +46,7 @@ export const pymesApi = {
 
 export const invitacionesApi = {
   list: () => client.get('/invitaciones'),
-  aceptar: (id) => client.post(`/invitaciones/${id}/aceptar`),
+  aceptar: (id) => avisarPymes(client.post(`/invitaciones/${id}/aceptar`)),
   rechazar: (id) => client.post(`/invitaciones/${id}/rechazar`),
 };
 
@@ -63,6 +72,13 @@ export const productosApi = {
 export const inventarioApi = {
   list: (params) => client.get('/inventario', { params }),
   update: (id, data) => client.put(`/inventario/${id}`, data),
+  ajuste: (data) => client.post('/inventario/ajustes', data),
+  ajustes: (params) => client.get('/inventario/ajustes', { params }),
+};
+
+export const rendimientoApi = {
+  get: (params) => client.get('/rendimiento', { params }),
+  iniciarPiloto: (pymeId) => client.post('/rendimiento/piloto', { pymeId }),
 };
 
 export const ventasApi = {
