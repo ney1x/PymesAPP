@@ -272,7 +272,7 @@ input, textarea { caret-color: var(--navy); }
   /* El contenido arranca debajo del topbar fijo. El rail es un drawer fuera
      de pantalla acá (ver media query más abajo), así que no debe empujar
      el contenido con el margin-left de escritorio. */
-  .content-col { padding-top: 56px; margin-left: 0; }
+  .content-col { padding-top: 56px; }
 }
 
 /* Rail lateral
@@ -527,6 +527,12 @@ input, textarea { caret-color: var(--navy); }
   margin-left: 240px;
   display: flex;
   flex-direction: column;
+}
+
+/* Va después de la regla base: con la misma especificidad gana la última, y
+   en móvil el rail es un drawer fuera de pantalla que no debe empujar nada. */
+@media (max-width: 768px) {
+  .content-col { margin-left: 0; }
 }
 
 /* Main */

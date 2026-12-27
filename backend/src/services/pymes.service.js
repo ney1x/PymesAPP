@@ -113,16 +113,38 @@ const remove = async (id, user) => {
 
 // --- Miembros (equipo por PYME) ---
 
+// El dueño es `pyme.userId`, no una fila de membresía: se agrega al inicio
+// como OWNER para que Equipo muestre quién creó la PYME.
 const listMiembros = async (pymeId) => {
-  return prisma.pyme_membresia.findMany({
-    where: { pymeId: Number(pymeId), activo: true },
-    include: {
-      user: { select: { id: true, nombre: true, email: true } },
-      sede: { select: { id: true, nombre: true } },
-      rolesExtra: true,
-    },
-    orderBy: { createdAt: 'asc' },
-  });
+  const [pyme, membresias] = await Promise.all([
+    prisma.pyme.findUnique({
+      where: { id: Number(pymeId) },
+      include: { user: { select: { id: true, nombre: true, email: true } } },
+    }),
+    prisma.pyme_membresia.findMany({
+      where: { pymeId: Number(pymeId), activo: true },
+      include: {
+        user: { select: { id: true, nombre: true, email: true } },
+        sede: { select: { id: true, nombre: true } },
+        rolesExtra: true,
+      },
+      orderBy: { createdAt: 'asc' },
+    }),
+  ]);
+  if (!pyme || membresias.some((m) => m.rol === 'OWNER')) return membresias;
+  const owner = {
+    id: `owner-${pyme.id}`,
+    pymeId: pyme.id,
+    userId: pyme.userId,
+    rol: 'OWNER',
+    estado: 'ACEPTADA',
+    sedeId: null,
+    sede: null,
+    rolesExtra: [],
+    createdAt: pyme.createdAt,
+    user: pyme.user,
+  };
+  return [owner, ...membresias];
 };
 
 // Invita por email: el usuario debe existir ya (registrado por su cuenta) —
