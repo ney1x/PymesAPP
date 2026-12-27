@@ -14,6 +14,7 @@ import Inventario from './pages/Inventario';
 import Ventas from './pages/Ventas';
 import Contabilidad from './pages/Contabilidad';
 import Predicciones from './pages/Predicciones';
+import Rendimiento from './pages/Rendimiento';
 import Equipo from './pages/Equipo';
 import Notificaciones from './pages/Notificaciones';
 import Alertas from './pages/Alertas';
@@ -46,6 +47,7 @@ export default function App() {
                   </Route>
                   <Route element={<RequiereCapacidad capacidad="verReportesFinancieros" />}>
                     <Route path="/contabilidad" element={<Contabilidad />} />
+                    <Route path="/rendimiento" element={<Rendimiento />} />
                   </Route>
                   <Route element={<RequiereCapacidad capacidad="verPredicciones" />}>
                     <Route path="/predicciones" element={<Predicciones />} />

@@ -2,6 +2,7 @@ const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const prediccionesService = require('./predicciones.service');
 const iaSync = require('../lib/iaSync');
+const { registrarStock } = require('../lib/stockDiario.util');
 const { accesoWhere, tieneAcceso, resolverSedeId } = require('./acceso.util');
 const { exigirCapacidad, tieneCapacidad, pymeIdsConCapacidad, ocultarCostoVenta } = require('./permisos');
 const {
@@ -234,6 +235,8 @@ const create = async (user, { pymeId, sedeId, lineas, montoRecibido }) => {
 
     return creada.id;
   });
+
+  await registrarStock(prisma, lineasResueltas.map((l) => l.producto.id));
 
   const factura = await prisma.factura.findUnique({
     where: { id: facturaId },

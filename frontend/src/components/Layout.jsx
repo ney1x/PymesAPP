@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { IconBox, IconChart, IconUser, IconLogout, IconStore, IconTrendUp, IconGrid, IconAlert, IconInfo, IconUsers, IconMenu, IconClose, IconWallet } from './Icons';
+import { IconBox, IconChart, IconUser, IconLogout, IconStore, IconTrendUp, IconGrid, IconAlert, IconInfo, IconUsers, IconMenu, IconClose, IconWallet, IconCheck } from './Icons';
 import { LogoMark } from './Brand';
 import { ChatWidget } from './ChatWidget';
 import NotificationBell from './NotificationBell';
-import { pymesApi } from '../api';
+import { pymesApi, PYMES_CAMBIARON } from '../api';
 import { useAsync } from '../hooks/useAsync';
 import { puede, puedeEnAlguna } from '../constants/permisos';
 import { usePymeFilter } from '../context/PymeFilterContext';
@@ -17,6 +17,7 @@ const NAV_LEFT = [
   { to: '/ventas', label: 'Ventas', icon: IconTrendUp, requiere: 'verVentas' },
   { to: '/contabilidad', label: 'Contabilidad', icon: IconWallet, requiere: 'verReportesFinancieros' },
   { to: '/predicciones', label: 'Predicción', icon: IconChart, requiere: 'verPredicciones' },
+  { to: '/rendimiento', label: 'Rendimiento', icon: IconCheck, requiere: 'verReportesFinancieros' },
   { to: '/equipo', label: 'Equipo', icon: IconUsers, requiere: 'gestionarMiembros' },
 ];
 
@@ -33,6 +34,15 @@ export default function Layout() {
   const profileMenuRef = useRef(null);
   const pymes = useAsync(() => pymesApi.list());
   const { pymeSeleccionada, setPymeSeleccionada } = usePymeFilter();
+
+  // Sin esto las pestañas quedaban con los roles del arranque: al crear la
+  // primera PYME no aparecían hasta cerrar y abrir la app.
+  useEffect(() => {
+    const recargar = () => pymes.run();
+    window.addEventListener(PYMES_CAMBIARON, recargar);
+    return () => window.removeEventListener(PYMES_CAMBIARON, recargar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // El drawer móvil se cierra al navegar y al bloquear el scroll de fondo
   // mientras está abierto.

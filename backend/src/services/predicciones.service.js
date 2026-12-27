@@ -3,6 +3,8 @@ const ApiError = require('../utils/ApiError');
 const mlClient = require('../lib/mlClient');
 const { accesoWhere, tieneAcceso, resolverSedeId } = require('./acceso.util');
 const { exigirCapacidad, tieneCapacidad, pymeIdsConCapacidad, ocultarCosto } = require('./permisos');
+const { factorBase } = require('../lib/unidades.util');
+const { heuristicaDemanda } = require('../lib/heuristica.util');
 
 const historicoDeProducto = async (productoId, dias = 90) => {
   const desde = new Date();
@@ -44,16 +46,7 @@ const findProducto = async (productoId, user) => {
 
 const HORIZONTES_VALIDOS = [7, 30, 90];
 
-const heuristica = (historico, horizonteDias = 7) => {
-  const total = historico.reduce((acc, v) => acc + v.cantidad, 0);
-  const dias = Math.max(1, historico.length);
-  const promedioDiario = total / dias;
-  return {
-    demandaPredicha: Math.round(promedioDiario * horizonteDias),
-    nivelConfianza: 0.3,
-    metodo: 'heuristica',
-  };
-};
+const heuristica = (historico, horizonteDias = 7) => heuristicaDemanda(historico, horizonteDias);
 
 // Cuerpo real, sin chequeo de capacidad `generarPredicciones` — lo llama
 // internamente ventas.service tras cada venta (efecto de sistema, no una
@@ -79,7 +72,11 @@ const _generarParaProducto = async (user, productoId, horizonteDiasInput) => {
   }
 
   const margen = producto.precioVenta - producto.costo;
-  const rentabilidadPredicha = margen * (prediccion.demandaPredicha || 0);
+  // Granel: precio/costo son por unidadVenta (libra, litro…) pero la demanda
+  // llega en unidad base (g/ml) — sin convertir, la rentabilidad salía
+  // inflada x500 (lb) o x1000 (kg/L).
+  const factor = producto.granel ? factorBase(producto.unidadVenta) || 1 : 1;
+  const rentabilidadPredicha = (margen / factor) * (prediccion.demandaPredicha || 0);
 
   const saved = await prisma.prediccion.create({
     data: {
@@ -90,6 +87,7 @@ const _generarParaProducto = async (user, productoId, horizonteDiasInput) => {
       rentabilidadPredicha,
       horizonteDias,
       estado: 'PENDIENTE',
+      metodo: prediccion.metodo || null,
     },
   });
 
@@ -100,6 +98,8 @@ const _generarParaProducto = async (user, productoId, horizonteDiasInput) => {
       nombre: producto.nombre,
       codigo: producto.codigo,
       margen,
+      granel: !!producto.granel,
+      unidadVenta: producto.unidadVenta ?? null,
       stockActual: producto.inventario?.stockActual ?? 0,
     },
     metodo: prediccion.metodo || 'ml',

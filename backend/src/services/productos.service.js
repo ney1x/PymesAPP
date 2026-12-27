@@ -1,6 +1,7 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const iaSync = require('../lib/iaSync');
+const { registrarStock } = require('../lib/stockDiario.util');
 const { accesoWhere, tieneAcceso, resolverSedeId } = require('./acceso.util');
 const { exigirCapacidad, tieneCapacidad, pymeIdsConCapacidad, ocultarCosto } = require('./permisos');
 const { UNIDADES_GRANEL } = require('../lib/unidades.util');
@@ -152,7 +153,7 @@ const create = async (user, data) => {
 
   await validarCodigoCaja(pyme.id, productoData.codigoCaja, productoData.codigo);
 
-  return prisma.$transaction(async (tx) => {
+  const creado = await prisma.$transaction(async (tx) => {
     const producto = await tx.producto.create({
       data: { ...productoData, pymeId: pyme.id, sedeId },
     });
@@ -170,6 +171,8 @@ const create = async (user, data) => {
 
     return { ...producto, margen };
   });
+  await registrarStock(prisma, [creado.id]);
+  return creado;
 };
 
 const bulkCreate = async (user, { pymeId, productos: filas }) => {
@@ -253,6 +256,7 @@ const bulkCreate = async (user, { pymeId, productos: filas }) => {
 
         return creado;
       });
+      await registrarStock(prisma, [producto.id]);
 
       if (ventas > 0) {
         try {
@@ -319,6 +323,7 @@ const update = async (id, user, data) => {
         ubicacion: inventario.ubicacion ?? null,
       },
     });
+    await registrarStock(prisma, [producto.id]);
   }
 
   return { ...updated, margen: updated.precioVenta - updated.costo };
