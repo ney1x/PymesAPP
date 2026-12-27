@@ -33,7 +33,7 @@ const get = async (user, { pymeId, sedeId } = {}) => {
   const [productos, ventas, inventarios, predicciones, comparativaSedes] = await Promise.all([
     prisma.producto.findMany({
       where: whereVentaInventario,
-      select: { id: true, nombre: true },
+      select: { id: true, nombre: true, granel: true, unidadVenta: true },
     }),
     prisma.venta.findMany({
       where: whereVentaInventario,
@@ -41,11 +41,11 @@ const get = async (user, { pymeId, sedeId } = {}) => {
     }),
     prisma.inventario.findMany({
       where: { producto: whereVentaInventario },
-      include: { producto: { select: { id: true, nombre: true, codigo: true, precioVenta: true } } },
+      include: { producto: { select: { id: true, nombre: true, codigo: true, precioVenta: true, granel: true, unidadVenta: true } } },
     }),
     prisma.prediccion.findMany({
       where: { producto: whereVentaInventario },
-      include: { producto: { select: { id: true, nombre: true, codigo: true, precioVenta: true, costo: true } } },
+      include: { producto: { select: { id: true, nombre: true, codigo: true, precioVenta: true, costo: true, granel: true, unidadVenta: true } } },
       orderBy: { createdAt: 'desc' },
       take: 200,
     }),
@@ -142,6 +142,8 @@ const get = async (user, { pymeId, sedeId } = {}) => {
     .map((p) => ({
       id: p.id,
       nombre: p.nombre,
+      granel: !!p.granel,
+      unidadVenta: p.unidadVenta ?? null,
       ...(ventasPorProducto[p.id] || { ingresos: 0, unidades: 0 }),
     }))
     .sort((a, b) => b.ingresos - a.ingresos)
@@ -153,6 +155,8 @@ const get = async (user, { pymeId, sedeId } = {}) => {
       id: inv.producto.id,
       nombre: inv.producto.nombre,
       codigo: inv.producto.codigo,
+      granel: !!inv.producto.granel,
+      unidadVenta: inv.producto.unidadVenta ?? null,
       stockActual: inv.stockActual,
       stockMinimo: inv.stockMinimo,
     }));
@@ -167,6 +171,8 @@ const get = async (user, { pymeId, sedeId } = {}) => {
       id: p.producto.id,
       nombre: p.producto.nombre,
       codigo: p.producto.codigo,
+      granel: !!p.producto.granel,
+      unidadVenta: p.producto.unidadVenta ?? null,
       demandaPredicha: p.demandaPredicha,
       rentabilidadPredicha: p.rentabilidadPredicha,
       nivelConfianza: p.nivelConfianza,

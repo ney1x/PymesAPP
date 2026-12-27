@@ -74,7 +74,7 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
       where: { ...whereVenta, fecha: { gte: prevDesde, lte: hastaD } },
       select: {
         total: true, cantidad: true, factorPresentacion: true, precioUnitario: true,
-        costoUnitario: true, fecha: true, facturaId: true, sedeId: true,
+        costoUnitario: true, fecha: true, facturaId: true, sedeId: true, presentacion: true,
         producto: { select: { id: true, nombre: true, categoria: true } },
       },
     }),
@@ -116,7 +116,7 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
     margenNetoPct: pct(utilidadNeta, ingresos),
     numFacturas,
     ticketPromedio: numFacturas ? Math.round(ingresos / numFacturas) : 0,
-    unidadesVendidas: sum(ventasP.map(unidadesBase)),
+    unidadesVendidas: sum(ventasP.filter((v) => v.presentacion !== 'GRANEL').map(unidadesBase)),
   };
 
   // --- Comparativa con el período anterior ---
