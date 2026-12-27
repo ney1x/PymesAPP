@@ -1,8 +1,10 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const mlClient = require('../lib/mlClient');
-const { accesoCondiciones, alcanceConCapacidad, cumpleAcceso, tieneAcceso } = require('./acceso.util');
-const { exigirCapacidad, ocultarCosto } = require('./permisos');
+const {
+  accesoCondiciones, alcanceConCapacidad, cumpleAcceso, exigirCapacidadEnSede, tieneAcceso,
+} = require('./acceso.util');
+const { ocultarCosto } = require('./permisos');
 const { factorBase } = require('../lib/unidades.util');
 const { heuristicaDemanda } = require('../lib/heuristica.util');
 
@@ -110,7 +112,7 @@ const _generarParaProducto = async (user, productoId, horizonteDiasInput) => {
 // capacidad antes de delegar en el cuerpo real.
 const generarParaProducto = async (user, productoId, horizonteDiasInput) => {
   const producto = await findProducto(productoId, user);
-  await exigirCapacidad(user, producto.pymeId, 'generarPredicciones');
+  await exigirCapacidadEnSede(user, producto, 'generarPredicciones');
   return _generarParaProducto(user, productoId, horizonteDiasInput);
 };
 
