@@ -1,7 +1,9 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
-const { accesoWhere, alcanceConCapacidad, tieneAcceso, resolverSedeId } = require('./acceso.util');
-const { exigirCapacidad } = require('./permisos');
+const {
+  accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso, tieneAcceso, resolverSedeId,
+} = require('./acceso.util');
+const { exigirCapacidad, ocultarCosto } = require('./permisos');
 const { registrarStock } = require('../lib/stockDiario.util');
 const { factorBase } = require('../lib/unidades.util');
 
@@ -19,6 +21,11 @@ const list = async (user, { alertas, pymeId, sedeId } = {}) => {
     },
     orderBy: [{ stockActual: 'asc' }],
   });
+
+  const condicionesCosto = await accesoCondiciones(user, 'verCostoProducto');
+  for (const { producto } of inventarios) {
+    if (!cumpleAcceso(producto, condicionesCosto)) ocultarCosto(producto);
+  }
 
   const withAlerta = inventarios.map((inv) => ({
     ...inv,

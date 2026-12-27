@@ -1,6 +1,7 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
-const { exigirCapacidad } = require('./permisos');
+const { accesoCondiciones, cumpleAcceso } = require('./acceso.util');
+const { exigirCapacidad, ocultarCosto } = require('./permisos');
 
 // Roles asignables a un miembro invitado. OWNER no está acá: se asigna solo
 // al crear la PYME (pyme.userId), nunca por este flujo de invitación.
@@ -68,6 +69,16 @@ const getById = async (id, user) => {
   });
   if (!pyme) throw new ApiError(404, 'PYME no encontrada');
   if (!(await canAccess(pyme, user))) throw new ApiError(403, 'No tiene acceso a esta PYME');
+
+  // Mismo alcance que el listado de productos: solo las sedes del usuario, y
+  // sin costo donde su rol no lo ve.
+  const [visibles, conCosto] = await Promise.all([
+    accesoCondiciones(user),
+    accesoCondiciones(user, 'verCostoProducto'),
+  ]);
+  pyme.productos = pyme.productos
+    .filter((p) => cumpleAcceso(p, visibles))
+    .map((p) => (cumpleAcceso(p, conCosto) ? p : ocultarCosto(p)));
   return pyme;
 };
 

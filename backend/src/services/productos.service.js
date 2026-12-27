@@ -3,7 +3,7 @@ const ApiError = require('../utils/ApiError');
 const iaSync = require('../lib/iaSync');
 const { registrarStock } = require('../lib/stockDiario.util');
 const { accesoCondiciones, accesoWhere, cumpleAcceso, tieneAcceso, resolverSedeId } = require('./acceso.util');
-const { exigirCapacidad, tieneCapacidad, ocultarCosto } = require('./permisos');
+const { exigirCapacidad, ocultarCosto } = require('./permisos');
 const { UNIDADES_GRANEL } = require('../lib/unidades.util');
 
 // Presentación en caja: `unidadesPorCaja` >= 2 la habilita; si no, los tres
@@ -113,7 +113,7 @@ const getById = async (id, user) => {
     where: { id: producto.id },
     include: { inventario: true, pyme: true },
   });
-  if (!(await tieneCapacidad(user, producto.pymeId, 'verCostoProducto'))) ocultarCosto(full);
+  if (!cumpleAcceso(full, await accesoCondiciones(user, 'verCostoProducto'))) ocultarCosto(full);
   return full;
 };
 
