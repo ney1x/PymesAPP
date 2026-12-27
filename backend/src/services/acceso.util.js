@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const ApiError = require('../utils/ApiError');
 const { CAPACIDADES } = require('./permisos');
 
 // Condiciones OR que describen todo lo que el usuario puede ver a nivel
@@ -83,4 +84,30 @@ const resolverSedeId = async (pymeId, user, sedeIdSolicitado) => {
   return sedeIdSolicitado ? Number(sedeIdSolicitado) : undefined;
 };
 
-module.exports = { accesoCondiciones, accesoWhere, cumpleAcceso, tieneAcceso, resolverSedeId };
+// ¿Alguna membresía del usuario en esta PYME, en cualquier sede, da la capacidad?
+const tieneCapacidadEnAlgunaSede = async (user, pymeId, capacidad) => {
+  const condiciones = await accesoCondiciones(user, capacidad);
+  return condiciones.some((c) => c.pymeId === undefined || c.pymeId === Number(pymeId));
+};
+
+// `where` de una consulta que exige una capacidad: solo las PYMES y sedes donde
+// el rol del usuario la da (puede tener roles distintos en cada una). Con
+// `pymeId` puntual sin la capacidad es un 403; en "todas mis PYMES" las que no
+// la dan simplemente no aparecen. Cuenta todas las membresías de la persona, no
+// solo la primera; pedir una `sedeId` sin permiso da vacío, porque se suma (AND)
+// a las condiciones de acceso.
+const alcanceConCapacidad = async (user, capacidad, { pymeId, sedeId } = {}) => {
+  if (pymeId && !(await tieneCapacidadEnAlgunaSede(user, pymeId, capacidad))) {
+    throw new ApiError(403, 'Tu rol no tiene permiso para esta acción');
+  }
+  return {
+    ...(await accesoWhere(user, null, capacidad)),
+    ...(pymeId ? { pymeId: Number(pymeId) } : {}),
+    ...(sedeId ? { sedeId: Number(sedeId) } : {}),
+  };
+};
+
+module.exports = {
+  accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso, tieneAcceso,
+  tieneCapacidadEnAlgunaSede, resolverSedeId,
+};

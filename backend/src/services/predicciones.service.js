@@ -1,8 +1,8 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const mlClient = require('../lib/mlClient');
-const { accesoWhere, tieneAcceso, resolverSedeId } = require('./acceso.util');
-const { exigirCapacidad, tieneCapacidad, pymeIdsConCapacidad, ocultarCosto } = require('./permisos');
+const { accesoCondiciones, alcanceConCapacidad, cumpleAcceso, tieneAcceso } = require('./acceso.util');
+const { exigirCapacidad, ocultarCosto } = require('./permisos');
 const { factorBase } = require('../lib/unidades.util');
 const { heuristicaDemanda } = require('../lib/heuristica.util');
 
@@ -115,18 +115,8 @@ const generarParaProducto = async (user, productoId, horizonteDiasInput) => {
 };
 
 const generarTodo = async (user, { pymeId, sedeId, horizonteDias } = {}) => {
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
-
-  if (pymeId) await exigirCapacidad(user, pymeId, 'generarPredicciones');
-  const idsPermitidos = pymeId ? null : await pymeIdsConCapacidad(user, 'generarPredicciones');
-
   const productos = await prisma.producto.findMany({
-    where: {
-      ...(await accesoWhere(user)),
-      ...(pymeId ? { pymeId: Number(pymeId) } : {}),
-      ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
-      ...(idsPermitidos ? { pymeId: { in: idsPermitidos } } : {}),
-    },
+    where: await alcanceConCapacidad(user, 'generarPredicciones', { pymeId, sedeId }),
   });
 
   const resultados = [];
@@ -142,21 +132,9 @@ const generarTodo = async (user, { pymeId, sedeId, horizonteDias } = {}) => {
 };
 
 const list = async (user, { productoId, pymeId, sedeId } = {}) => {
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
-
-  if (pymeId) {
-    await exigirCapacidad(user, pymeId, 'verPredicciones');
-  }
-  const idsConVista = pymeId ? null : await pymeIdsConCapacidad(user, 'verPredicciones');
-
   const predicciones = await prisma.prediccion.findMany({
     where: {
-      producto: {
-        ...(await accesoWhere(user)),
-        ...(pymeId ? { pymeId: Number(pymeId) } : {}),
-        ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
-        ...(idsConVista ? { pymeId: { in: idsConVista } } : {}),
-      },
+      producto: await alcanceConCapacidad(user, 'verPredicciones', { pymeId, sedeId }),
       ...(productoId ? { productoId: Number(productoId) } : {}),
     },
     include: { producto: true },
@@ -166,14 +144,9 @@ const list = async (user, { productoId, pymeId, sedeId } = {}) => {
   });
 
   // INVENTARIO ve demanda pero no rentabilidad en $ (métrica financiera).
-  const idsConReportes = pymeId
-    ? null
-    : await pymeIdsConCapacidad(user, 'verReportesFinancieros');
+  const condicionesReportes = await accesoCondiciones(user, 'verReportesFinancieros');
   for (const p of predicciones) {
-    const tieneReportes = pymeId
-      ? await tieneCapacidad(user, pymeId, 'verReportesFinancieros')
-      : idsConReportes === null || idsConReportes.includes(p.producto.pymeId);
-    if (!tieneReportes) {
+    if (!cumpleAcceso(p.producto, condicionesReportes)) {
       delete p.rentabilidadPredicha;
       ocultarCosto(p.producto);
     }

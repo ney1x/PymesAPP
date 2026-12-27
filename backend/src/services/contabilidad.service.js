@@ -1,6 +1,6 @@
 const prisma = require('../lib/prisma');
-const { accesoWhere, resolverSedeId } = require('./acceso.util');
-const { pymeIdsConCapacidad, exigirCapacidad } = require('./permisos');
+const { alcanceConCapacidad } = require('./acceso.util');
+const { pymeIdsConCapacidad } = require('./permisos');
 const gastosService = require('./gastos.service');
 const { agruparPorPeriodo, DIA_MS } = require('../lib/series.util');
 const { resolverRango } = require('../lib/periodo.util');
@@ -56,18 +56,11 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
   const prevDesde = new Date(desdeD.getTime() - durMs);
 
   // --- Permisos: la pantalla ES el reporte financiero. Con pymeId puntual
-  // sin la capacidad -> 403; sin pymeId -> se restringe a las PYMES que la dan.
-  if (pymeId) await exigirCapacidad(user, pymeId, 'verReportesFinancieros');
+  // sin la capacidad -> 403; sin pymeId -> se restringe a las sedes que la dan.
   const idsConReportes = pymeId ? null : await pymeIdsConCapacidad(user, 'verReportesFinancieros');
   if (idsConReportes && idsConReportes.length === 0) return vacio(periodo);
 
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
-  const wherePyme = {
-    ...(await accesoWhere(user)),
-    ...(pymeId ? { pymeId: Number(pymeId) } : {}),
-    ...(idsConReportes ? { pymeId: { in: idsConReportes } } : {}),
-  };
-  const whereVenta = { ...wherePyme, ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}) };
+  const whereVenta = await alcanceConCapacidad(user, 'verReportesFinancieros', { pymeId, sedeId });
 
   const [ventas, gastos, gastosPrev, inventarios, predicciones, sedes] = await Promise.all([
     prisma.venta.findMany({

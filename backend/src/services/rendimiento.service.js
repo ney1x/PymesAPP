@@ -5,6 +5,7 @@
 
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
+const { alcanceConCapacidad } = require('./acceso.util');
 const { exigirCapacidad } = require('./permisos');
 const { factorBase } = require('../lib/unidades.util');
 const { fechaLocal, registrarStock } = require('../lib/stockDiario.util');
@@ -22,7 +23,8 @@ const precioPorUnidadBase = (p) => {
 
 const get = async (user, { pymeId, desde, hasta, detalle } = {}) => {
   if (!pymeId) throw new ApiError(400, 'Elige una PYME para ver su rendimiento');
-  await exigirCapacidad(user, pymeId, 'verReportesFinancieros');
+  // Un analista de una sola sede mide su sede, no el negocio completo.
+  const alcance = await alcanceConCapacidad(user, 'verReportesFinancieros', { pymeId });
 
   const pyme = await prisma.pyme.findUnique({ where: { id: Number(pymeId) } });
   if (!pyme) throw new ApiError(404, 'PYME no encontrada');
@@ -38,14 +40,14 @@ const get = async (user, { pymeId, desde, hasta, detalle } = {}) => {
 
   const [productos, ventasRaw, prediccionesRaw, registrosStock, ajustesRaw, gastosRaw] = await Promise.all([
     prisma.producto.findMany({
-      where: { pymeId: pyme.id },
+      where: alcance,
       select: {
         id: true, nombre: true, codigo: true, categoria: true, precioVenta: true, costo: true,
         granel: true, unidadVenta: true,
       },
     }),
     prisma.venta.findMany({
-      where: { pymeId: pyme.id, fecha: { gte: inicio, lte: ahora } },
+      where: { ...alcance, fecha: { gte: inicio, lte: ahora } },
       select: {
         productoId: true, fecha: true, cantidad: true, factorPresentacion: true, presentacion: true,
         precioUnitario: true, costoUnitario: true, total: true,
@@ -53,19 +55,19 @@ const get = async (user, { pymeId, desde, hasta, detalle } = {}) => {
       orderBy: { fecha: 'asc' },
     }),
     prisma.prediccion.findMany({
-      where: { producto: { pymeId: pyme.id }, createdAt: { gte: inicio, lte: ahora } },
+      where: { producto: alcance, createdAt: { gte: inicio, lte: ahora } },
       select: { productoId: true, createdAt: true, demandaPredicha: true, horizonteDias: true, metodo: true },
     }),
     prisma.stock_diario.findMany({
-      where: { pymeId: pyme.id, fecha: { lte: diaHasta } },
+      where: { ...alcance, fecha: { lte: diaHasta } },
       select: { productoId: true, fecha: true, stock: true },
     }),
     prisma.ajuste_inventario.findMany({
-      where: { pymeId: pyme.id, fecha: { gte: inicio, lte: ahora } },
+      where: { ...alcance, fecha: { gte: inicio, lte: ahora } },
       orderBy: { fecha: 'asc' },
     }),
     prisma.gasto.findMany({
-      where: { pymeId: pyme.id, fecha: { gte: inicio, lte: ahora } },
+      where: { ...alcance, fecha: { gte: inicio, lte: ahora } },
       select: { fecha: true, categoria: true, descripcion: true, monto: true },
       orderBy: { fecha: 'asc' },
     }),

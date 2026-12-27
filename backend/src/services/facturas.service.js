@@ -3,8 +3,8 @@ const ApiError = require('../utils/ApiError');
 const prediccionesService = require('./predicciones.service');
 const iaSync = require('../lib/iaSync');
 const { registrarStock } = require('../lib/stockDiario.util');
-const { accesoWhere, tieneAcceso, resolverSedeId } = require('./acceso.util');
-const { exigirCapacidad, tieneCapacidad, pymeIdsConCapacidad, ocultarCostoVenta } = require('./permisos');
+const { accesoCondiciones, alcanceConCapacidad, cumpleAcceso, tieneAcceso } = require('./acceso.util');
+const { exigirCapacidad, tieneCapacidad, ocultarCostoVenta } = require('./permisos');
 const {
   esUnidadGranel,
   dimensionDe,
@@ -106,20 +106,8 @@ const resolverLineaPresentacion = (producto, linea) => {
 };
 
 const list = async (user, { pymeId, sedeId, desde, hasta } = {}) => {
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
-
-  // Mismo criterio que predicciones.service.js: con pymeId puntual, sin la
-  // capacidad es 403 (bloquea de verdad, no solo esconde el link de nav);
-  // en "todas mis pymes" se filtra a las que sí la dan, en vez de tirar
-  // error — así el historial agregado no se cae por una sola PYME sin permiso.
-  if (pymeId) await exigirCapacidad(user, pymeId, 'verVentas');
-  const idsConVista = pymeId ? null : await pymeIdsConCapacidad(user, 'verVentas');
-
   const where = {
-    ...(await accesoWhere(user)),
-    ...(pymeId ? { pymeId: Number(pymeId) } : {}),
-    ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
-    ...(idsConVista ? { pymeId: { in: idsConVista } } : {}),
+    ...(await alcanceConCapacidad(user, 'verVentas', { pymeId, sedeId })),
     ...(desde || hasta
       ? {
           fecha: {
@@ -136,15 +124,8 @@ const list = async (user, { pymeId, sedeId, desde, hasta } = {}) => {
     orderBy: { fecha: 'desc' },
   });
 
-  if (pymeId) {
-    if (await tieneCapacidad(user, pymeId, 'verCostoProducto')) return facturas;
-    return facturas.map(ocultarCostoFactura);
-  }
-
-  const idsConCosto = await pymeIdsConCapacidad(user, 'verCostoProducto');
-  if (idsConCosto === null) return facturas; // ADMIN global
-  const permitidos = new Set(idsConCosto);
-  return facturas.map((f) => (permitidos.has(f.pymeId) ? f : ocultarCostoFactura(f)));
+  const condicionesCosto = await accesoCondiciones(user, 'verCostoProducto');
+  return facturas.map((f) => (cumpleAcceso(f, condicionesCosto) ? f : ocultarCostoFactura(f)));
 };
 
 // Toda venta pertenece a una factura, incluso una de un solo producto — el

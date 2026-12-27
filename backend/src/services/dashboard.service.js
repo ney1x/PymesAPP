@@ -1,6 +1,6 @@
 const prisma = require('../lib/prisma');
-const { accesoWhere, resolverSedeId } = require('./acceso.util');
-const { tieneCapacidad, capacidadEnTodas, exigirCapacidad, pymeIdsConCapacidad } = require('./permisos');
+const { alcanceConCapacidad, tieneCapacidadEnAlgunaSede } = require('./acceso.util');
+const { capacidadEnTodas } = require('./permisos');
 const ventasService = require('./ventas.service');
 
 const sum = (arr) => arr.reduce((acc, v) => acc + v, 0);
@@ -11,23 +11,14 @@ const get = async (user, { pymeId, sedeId } = {}) => {
   // chequeaba nada acá y un VENDEDOR podía pedir /dashboard?pymeId=X de una
   // PYME donde no tiene verDashboard y le llegaban igual alertas de stock
   // con nombre/cantidad reales.
-  if (pymeId) await exigirCapacidad(user, pymeId, 'verDashboard');
-  const idsConDashboard = pymeId ? null : await pymeIdsConCapacidad(user, 'verDashboard');
-
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
-  const wherePyme = {
-    ...(await accesoWhere(user)),
-    ...(pymeId ? { pymeId: Number(pymeId) } : {}),
-    ...(idsConDashboard ? { pymeId: { in: idsConDashboard } } : {}),
-  };
-  const whereVentaInventario = { ...wherePyme, ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}) };
+  const whereVentaInventario = await alcanceConCapacidad(user, 'verDashboard', { pymeId, sedeId });
 
   // Se resuelve antes del Promise.all: comparativaSedes exige la capacidad
   // ella misma (endpoint expuesto también directo en /ventas/comparativa-sedes),
   // así que si el rol no la tiene, ni se llama — evita que su 403 tumbe el
   // resto del dashboard.
   const verReportes = pymeId
-    ? await tieneCapacidad(user, pymeId, 'verReportesFinancieros')
+    ? await tieneCapacidadEnAlgunaSede(user, pymeId, 'verReportesFinancieros')
     : await capacidadEnTodas(user, 'verReportesFinancieros');
 
   const [productos, ventas, inventarios, predicciones, comparativaSedes] = await Promise.all([
