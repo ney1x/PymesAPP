@@ -3,8 +3,8 @@ const ApiError = require('../utils/ApiError');
 const prediccionesService = require('./predicciones.service');
 const iaSync = require('../lib/iaSync');
 const { registrarStock } = require('../lib/stockDiario.util');
-const { accesoCondiciones, alcanceConCapacidad, cumpleAcceso, tieneAcceso } = require('./acceso.util');
-const { exigirCapacidad, tieneCapacidad, ocultarCostoVenta } = require('./permisos');
+const { alcanceConCapacidad, tieneAcceso, ocultarCostosDeVentas } = require('./acceso.util');
+const { exigirCapacidad } = require('./permisos');
 const {
   esUnidadGranel,
   dimensionDe,
@@ -13,7 +13,10 @@ const {
   REDONDEO_GRANEL,
 } = require('../lib/unidades.util');
 
-const ocultarCostoFactura = (factura) => ({ ...factura, ventas: factura.ventas.map((v) => ocultarCostoVenta(v)) });
+// Línea por línea: una factura puede llevar productos de otra sede.
+const ocultarCostosFactura = async (user, factura) => ({
+  ...factura, ventas: await ocultarCostosDeVentas(user, factura.ventas),
+});
 
 // Resuelve una línea de carrito según su presentación (UNIDAD | CAJA |
 // GRANEL). El stock, el ranking de unidades y el espejo al motor de IA
@@ -124,8 +127,9 @@ const list = async (user, { pymeId, sedeId, desde, hasta } = {}) => {
     orderBy: { fecha: 'desc' },
   });
 
-  const condicionesCosto = await accesoCondiciones(user, 'verCostoProducto');
-  return facturas.map((f) => (cumpleAcceso(f, condicionesCosto) ? f : ocultarCostoFactura(f)));
+  // Una sola consulta de permisos para todas las líneas (los objetos se mutan).
+  await ocultarCostosDeVentas(user, facturas.flatMap((f) => f.ventas));
+  return facturas;
 };
 
 // Toda venta pertenece a una factura, incluso una de un solo producto — el
@@ -249,7 +253,7 @@ const create = async (user, { pymeId, sedeId, lineas, montoRecibido }) => {
       .catch((err) => console.error('[prediccion]', err.message));
   }
 
-  return (await tieneCapacidad(user, pymeIdReal, 'verCostoProducto')) ? factura : ocultarCostoFactura(factura);
+  return ocultarCostosFactura(user, factura);
 };
 
 module.exports = { list, create, resolverLineaPresentacion };

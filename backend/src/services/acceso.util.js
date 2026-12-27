@@ -1,6 +1,6 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
-const { CAPACIDADES } = require('./permisos');
+const { CAPACIDADES, ocultarCostoVenta } = require('./permisos');
 
 // Condiciones OR que describen todo lo que el usuario puede ver a nivel
 // pyme+sede: ADMIN sin restricción, dueño histórico ve toda su(s) pyme(s),
@@ -107,7 +107,16 @@ const alcanceConCapacidad = async (user, capacidad, { pymeId, sedeId } = {}) => 
   };
 };
 
+// Quita el costo de las ventas (con su producto incluido) que el usuario no puede
+// ver. Mira la sede de la venta y la actual del producto, que pudo cambiar.
+const ocultarCostosDeVentas = async (user, ventas) => {
+  const condiciones = await accesoCondiciones(user, 'verCostoProducto');
+  return ventas.map((v) => (
+    cumpleAcceso(v, condiciones) && cumpleAcceso(v.producto, condiciones) ? v : ocultarCostoVenta(v)
+  ));
+};
+
 module.exports = {
   accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso, tieneAcceso,
-  tieneCapacidadEnAlgunaSede, resolverSedeId,
+  tieneCapacidadEnAlgunaSede, resolverSedeId, ocultarCostosDeVentas,
 };

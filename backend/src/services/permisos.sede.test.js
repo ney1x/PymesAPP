@@ -15,6 +15,7 @@ const prediccionesService = require('./predicciones.service');
 const productosService = require('./productos.service');
 const inventarioService = require('./inventario.service');
 const rendimientoService = require('./rendimiento.service');
+const pymesService = require('./pymes.service');
 
 const PYME = 9001;
 const NORTE = 501;
@@ -24,7 +25,7 @@ const DUENO = { id: -6, rol: 'COMERCIANTE' };
 const SIN_PERMISO = 'Tu rol no tiene permiso para ver esa información.';
 
 const producto = (id, nombre, sedeId) => ({
-  id, nombre, codigo: `P${id}`, categoria: null, pymeId: PYME, sedeId, precioVenta: 10, costo: 5, inventario: null,
+  id, nombre, codigo: `P${id}`, categoria: null, pymeId: PYME, sedeId, precioVenta: 10, costo: 5, costoCaja: 50, inventario: null,
 });
 const PRODUCTOS = [producto(1, 'Gaseosa', NORTE), producto(2, 'Jabon', SUR)];
 
@@ -69,9 +70,12 @@ const cumple = (fila, where = {}) => Object.entries(where).every(([campo, valor]
 
 let membresias = [];
 // Copias en cada lectura: los servicios borran costos sobre el objeto recibido.
-const tabla = (filas) => async ({ where }) => structuredClone(filas.filter((f) => cumple(f, where)));
+const tabla = (filas) => async ({ where }) => filas.filter((f) => cumple(f, where)).map((f) => structuredClone(f));
 prisma.pyme.findMany = async ({ where }) => (where.userId === DUENO.id ? [{ id: PYME }] : []);
-prisma.pyme.findUnique = async () => ({ id: PYME, nombre: 'Tienda', userId: DUENO.id, pilotoInicio: null });
+prisma.pyme.findUnique = async ({ include }) => ({
+  id: PYME, nombre: 'Tienda', userId: DUENO.id, pilotoInicio: null,
+  ...(include?.productos ? { productos: structuredClone(PRODUCTOS) } : {}),
+});
 prisma.pyme_membresia.findMany = async ({ where }) => (where.userId === EMPLEADO.id ? membresias : []);
 prisma.pyme_membresia.findFirst = async ({ where }) => (where.userId === EMPLEADO.id ? membresias[0] ?? null : null);
 prisma.sede.findMany = async () => [{ id: NORTE, nombre: 'Norte' }, { id: SUR, nombre: 'Sur' }];
@@ -242,4 +246,80 @@ test('pedir una sede sin permiso devuelve vacío, no los datos de otra sede', as
     assert.deepEqual(await facturasService.list(user, filtro), []);
   }
   assert.deepEqual(sedesDe(await facturasService.list(user, { pymeId: PYME, sedeId: String(NORTE) })), [NORTE]);
+});
+
+// --- Costo de los productos ---
+const COSTOS = ['costo', 'costoCaja', 'margen'];
+const conCosto = (producto) => COSTOS.some((campo) => campo in producto);
+
+test('un vendedor no recibe el costo en el inventario ni en el detalle de la PYME', async () => {
+  const user = como(miembro('VENDEDOR', null));
+  const inventarios = await inventarioService.list(user, { pymeId: PYME });
+  assert.equal(inventarios.length, 2);
+  assert.ok(inventarios.every((i) => !conCosto(i.producto) && i.producto.precioVenta === 10 && i.stockActual === 10));
+
+  const alertas = await inventarioService.list(user, { alertas: 'true' });
+  assert.ok(alertas.length === 2 && alertas.every((i) => !conCosto(i.producto)));
+
+  const { productos } = await pymesService.getById(PYME, user);
+  assert.equal(productos.length, 2);
+  assert.ok(productos.every((x) => !conCosto(x) && x.precioVenta === 10));
+});
+
+test('quien edita productos o lleva las cuentas sigue viendo el costo', async () => {
+  for (const user of [DUENO, { id: 1, rol: 'ADMIN' }]) {
+    assert.ok((await inventarioService.list(user)).every((i) => i.producto.costo === 5));
+    assert.ok((await pymesService.getById(PYME, user)).productos.every((x) => x.costo === 5 && x.costoCaja === 50));
+  }
+  for (const rol of ['INVENTARIO', 'ANALISTA']) {
+    const user = como(miembro(rol, null));
+    assert.ok((await inventarioService.list(user)).every((i) => i.producto.costo === 5), rol);
+    assert.ok((await pymesService.getById(PYME, user)).productos.every((x) => x.costo === 5), rol);
+  }
+});
+
+test('el detalle de la PYME solo trae los productos de las sedes del empleado', async () => {
+  const { productos } = await pymesService.getById(PYME, como(miembro('INVENTARIO', NORTE)));
+  assert.deepEqual(productos.map((x) => x.nombre), ['Gaseosa']);
+});
+
+test('con roles distintos por sede, el costo se ve solo donde corresponde', async () => {
+  const user = como(...ANALISTA_NORTE);
+  const esperado = { Gaseosa: true, Jabon: false };
+  const costos = (productos) => Object.fromEntries(productos.map((x) => [x.nombre, conCosto(x)]));
+  assert.deepEqual(costos((await inventarioService.list(user)).map((i) => i.producto)), esperado);
+  assert.deepEqual(costos((await pymesService.getById(PYME, user)).productos), esperado);
+});
+
+test('una factura registrada en otra sede no revela el costo de sus productos', async () => {
+  const deSur = { ...VENTAS[2], producto: { ...PRODUCTOS[1] } };
+  FACTURAS.push(deSede(3, NORTE, { ventas: [deSur] }));
+  try {
+    const user = como(...ANALISTA_NORTE);
+    const [linea] = (await facturasService.list(user)).find((f) => f.id === 3).ventas;
+    assert.equal(linea.costoUnitario, undefined);
+    assert.ok(!conCosto(linea.producto));
+    const [completa] = (await facturasService.list(DUENO)).find((f) => f.id === 3).ventas;
+    assert.equal(completa.costoUnitario, 5);
+  } finally {
+    FACTURAS.pop();
+  }
+});
+
+test('una venta antigua no revela el costo de un producto que cambió de sede', async () => {
+  VENTAS.push(venta(4, 2, NORTE, 1)); // el jabón, hoy en Sur, se vendió en Norte
+  try {
+    const antigua = (await ventasService.list(como(...ANALISTA_NORTE))).find((v) => v.id === 4);
+    assert.equal(antigua.total, 10);
+    assert.ok(!conCosto(antigua.producto));
+  } finally {
+    VENTAS.pop();
+  }
+});
+
+test('el detalle de un producto sin sede oculta el costo si ningún rol lo permite ahí', async () => {
+  prisma.producto.findUnique = async () => ({ ...producto(3, 'Escoba', null), pyme: { userId: DUENO.id } });
+  assert.ok(!conCosto(await productosService.getById(3, como(...ANALISTA_NORTE))));
+  assert.equal((await productosService.getById(3, DUENO)).costo, 5);
+  assert.equal((await productosService.getById(3, como(miembro('ANALISTA', null)))).costo, 5);
 });

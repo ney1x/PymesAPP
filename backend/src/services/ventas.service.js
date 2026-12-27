@@ -1,8 +1,7 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const facturasService = require('./facturas.service');
-const { accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso } = require('./acceso.util');
-const { ocultarCostoVenta } = require('./permisos');
+const { accesoWhere, alcanceConCapacidad, ocultarCostosDeVentas } = require('./acceso.util');
 const { factorBase } = require('../lib/unidades.util');
 
 // Unidades vendidas de una línea en la unidad en que se piensa el producto:
@@ -35,8 +34,7 @@ const list = async (user, { pymeId, sedeId, desde, hasta } = {}) => {
     orderBy: { fecha: 'desc' },
   });
 
-  const condicionesCosto = await accesoCondiciones(user, 'verCostoProducto');
-  return ventas.map((v) => (cumpleAcceso(v, condicionesCosto) ? v : ocultarCostoVenta(v)));
+  return ocultarCostosDeVentas(user, ventas);
 };
 
 // Venta de una sola línea (botón rápido "Vender" de Inventario.jsx,
