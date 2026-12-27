@@ -541,3 +541,88 @@ test('interpreta regresiones minimas solicitadas', () => {
     assert.equal(typeof parsed.contextUsed, 'boolean', message);
   }
 });
+
+test('BUG: una expresion de tiempo nunca se toma como producto en ventas', () => {
+  for (const mensaje of ['cuanto vendi hoy', '¿Cuánto vendí este mes?', 'cuanto vendi ayer', 'cuanto vendi la semana pasada', 'cuanto vendi en los ultimos 15 dias', 'ventas del mes', 'cuanto vendi en total hoy']) {
+    const parsed = interpretarMensaje(mensaje, {});
+    assert.equal(parsed.intent, 'SALES', mensaje);
+    assert.equal(parsed.productName, null, mensaje);
+  }
+  assert.equal(interpretarMensaje('cuanto vendi de arroz hoy', {}).productName, 'arroz');
+  assert.equal(interpretarMensaje('cuanto vendi hoy de arroz', {}).productName, 'arroz');
+  assert.equal(interpretarMensaje('cuanto voy a vender de arroz mañana', {}).productName, 'arroz');
+});
+
+test('ventas con periodo: el producto del contexto solo se usa si el mensaje es una continuacion', () => {
+  const contexto = { intent: 'SALES', nombre: 'Gaseosa 1.5L' };
+  assert.equal(interpretarMensaje('cuanto vendi hoy', contexto).productName, null);
+  assert.equal(interpretarMensaje('y cuanto vendi hoy?', contexto).productName, 'Gaseosa 1.5L');
+  const ayer = interpretarMensaje('y ayer?', contexto);
+  assert.equal(ayer.intent, 'SALES');
+  assert.equal(ayer.productName, 'Gaseosa 1.5L');
+});
+
+test('BUG: "por que bajaron mis ventas" no toma la frase como producto', () => {
+  const contexto = { intent: 'STOCK', nombre: 'Arroz 1kg' };
+  for (const mensaje of ['porque bajaron mis ventas', '¿Por qué bajaron mis ventas este mes?', 'por que mis ventas bajaron tanto']) {
+    const parsed = interpretarMensaje(mensaje, contexto);
+    assert.equal(parsed.causal, true, mensaje);
+    assert.equal(parsed.productName, null, mensaje);
+  }
+  assert.equal(interpretarMensaje('por que bajaron las ventas de arroz', {}).productName, 'arroz');
+});
+
+test('BUG: demanda predicha 0 no responde "Infinity dias"', () => {
+  const data = { producto: 'Arroz', horizonteDias: 7, demandaPredicha: 0, stockActual: 5, diasCobertura: null, nivelConfianza: 0.7 };
+  const texto = formatearResultadoTool('predecir_demanda', { success: true, data }, {});
+  assert.doesNotMatch(texto, /Infinity|null|NaN/);
+  assert.match(texto, /no se esperan ventas/i);
+  const normal = formatearResultadoTool('predecir_demanda', { success: true, data: { ...data, demandaPredicha: 7, diasCobertura: 5 } }, {});
+  assert.match(normal, /Cobertura estimada: 5 dias/);
+});
+
+test('BUG: productos a granel se informan en su unidad de venta, no en g/ml', () => {
+  const granel = { granel: true, unidadVenta: 'lb' };
+  const ventas = formatearResultadoTool('consultar_ventas_producto', {
+    success: true,
+    data: { producto: 'Arroz', ...granel, periodoDias: 30, totalUnidades: 15000, totalIngresos: 60000, promedioDiario: 500 },
+  }, {});
+  assert.match(ventas, /30 lb de Arroz/);
+  assert.match(ventas, /Promedio diario: 1 lb/);
+  assert.doesNotMatch(ventas, /15000|unidades/);
+
+  const info = formatearResultadoTool('info_producto', {
+    success: true,
+    data: [{ nombre: 'Arroz', codigo: 'A1', ...granel, precioVenta: 2000, costo: 1500, margen: 500, stockActual: 5000, stockMinimo: 1000 }],
+  }, {});
+  assert.match(info, /Stock: 10 lb \(mínimo 2 lb\)/);
+
+  const resumen = formatearResultadoTool('resumen_dashboard', {
+    success: true,
+    data: {
+      resumen: { ingresos: 1, margenBruto: 1, unidadesVendidas: 1, numeroProductos: 1, alertasStock: 1 },
+      alertasStock: [{ nombre: 'Arroz', ...granel, stockActual: 500, stockMinimo: 1000 }],
+      topProductos: [{ nombre: 'Arroz', ...granel, unidades: 15000 }],
+    },
+  }, {});
+  assert.match(resumen, /Arroz \(1 lb\/2 lb\)/);
+  assert.match(resumen, /Arroz con 30 lb/);
+});
+
+test('ventas de un producto por unidad conservan el texto de siempre', () => {
+  const texto = formatearResultadoTool('consultar_ventas_producto', {
+    success: true,
+    data: { producto: 'Pan', periodoDias: 30, totalUnidades: 45, totalIngresos: 9000, promedioDiario: 1.5 },
+  }, {});
+  assert.equal(texto, 'En los ultimos 30 dias se vendieron 45 unidades de Pan, por un total de $9000. Promedio diario: 1.5 unidades.');
+});
+
+test('otras formas de pedir las ventas de un periodo tampoco inventan un producto', () => {
+  for (const mensaje of ['quiero ver ventas del mes pasado', 'dame las ventas de hoy', 'muestrame las ventas de esta semana', 'cuantas ventas hice hoy', 'cuales fueron mis ventas de ayer', 'ventas totales de hoy']) {
+    const parsed = interpretarMensaje(mensaje, {});
+    assert.equal(parsed.intent, 'SALES', mensaje);
+    assert.equal(parsed.productName, null, mensaje);
+  }
+  assert.equal(interpretarMensaje('cuantas ventas tuvo la gaseosa', {}).productName, 'gaseosa');
+  assert.equal(interpretarMensaje('arroz cuanto vendi hoy', {}).productName, 'arroz');
+});
