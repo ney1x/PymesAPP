@@ -3,8 +3,9 @@ const ApiError = require('../utils/ApiError');
 const prediccionesService = require('./predicciones.service');
 const iaSync = require('../lib/iaSync');
 const { registrarStock } = require('../lib/stockDiario.util');
-const { alcanceConCapacidad, tieneAcceso, ocultarCostosDeVentas } = require('./acceso.util');
-const { exigirCapacidad } = require('./permisos');
+const {
+  accesoCondiciones, alcanceConCapacidad, cumpleAcceso, exigirSedeDestino, ocultarCostosDeVentas,
+} = require('./acceso.util');
 const {
   esUnidadGranel,
   dimensionDe,
@@ -142,6 +143,7 @@ const create = async (user, { pymeId, sedeId, lineas, montoRecibido }) => {
     throw new ApiError(400, 'La factura necesita al menos una línea');
   }
 
+  const dondeVende = await accesoCondiciones(user, 'crearVentas');
   const lineasResueltas = [];
   // Unidades base ya comprometidas por producto en ESTA factura: dos líneas
   // del mismo producto (p. ej. 1 caja + 5 sueltas) se validan contra el stock
@@ -153,8 +155,8 @@ const create = async (user, { pymeId, sedeId, lineas, montoRecibido }) => {
       include: { pyme: true },
     });
     if (!producto) throw new ApiError(404, `Producto no encontrado: ${linea.productoId}`);
-    if (!(await tieneAcceso(producto, user))) {
-      throw new ApiError(403, 'No tiene acceso a este producto');
+    if (!cumpleAcceso(producto, dondeVende)) {
+      throw new ApiError(403, 'Tu rol no tiene permiso para vender este producto');
     }
 
     const resuelta = resolverLineaPresentacion(producto, linea);
@@ -181,9 +183,9 @@ const create = async (user, { pymeId, sedeId, lineas, montoRecibido }) => {
   if (lineasResueltas.some((l) => l.producto.pymeId !== pymeIdReal)) {
     throw new ApiError(400, 'Todos los productos de una factura deben pertenecer a la misma PYME');
   }
+  // Los productos ya se validaron; la sede que manda el cliente, todavía no.
   const sedeIdReal = sedeId ? Number(sedeId) : lineasResueltas[0].producto.sedeId ?? null;
-
-  await exigirCapacidad(user, pymeIdReal, 'crearVentas');
+  if (sedeId) await exigirSedeDestino(user, { pymeId: pymeIdReal, sedeId: sedeIdReal }, 'crearVentas');
 
   const total = lineasResueltas.reduce((sum, l) => sum + l.total, 0);
 

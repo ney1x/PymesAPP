@@ -1,7 +1,8 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
-const { alcanceConCapacidad, tieneAcceso } = require('./acceso.util');
-const { exigirCapacidad } = require('./permisos');
+const {
+  alcanceConCapacidad, exigirCapacidadEnSede, exigirSedeDestino, resolverSedeDestino,
+} = require('./acceso.util');
 const { resolverRango } = require('../lib/periodo.util');
 
 // Categorías sugeridas de gasto operativo. `categoria` en la BD es string
@@ -76,22 +77,10 @@ const total = async (user, filtros = {}) => {
 const resolverDestino = async (user, { pymeId, sedeId }) => {
   const pyme = await prisma.pyme.findUnique({ where: { id: Number(pymeId) } });
   if (!pyme) throw new ApiError(404, 'PYME no encontrada');
-  await exigirCapacidad(user, pyme.id, 'gestionarGastos');
-
-  let sedeFinal = sedeId ? Number(sedeId) : null;
-  if (user.rol !== 'ADMIN' && pyme.userId !== user.id) {
-    const membresia = await prisma.pyme_membresia.findFirst({
-      where: { pymeId: pyme.id, userId: user.id, activo: true, estado: 'ACEPTADA' },
-    });
-    if (!membresia) throw new ApiError(403, 'No tiene acceso a esta PYME');
-    if (membresia.sedeId) {
-      if (sedeFinal && sedeFinal !== membresia.sedeId) {
-        throw new ApiError(403, 'No tiene acceso a esa sede');
-      }
-      sedeFinal = membresia.sedeId;
-    }
-  }
-  return { pymeId: pyme.id, sedeId: sedeFinal };
+  return {
+    pymeId: pyme.id,
+    sedeId: await resolverSedeDestino(user, { pymeId: pyme.id, sedeId }, 'gestionarGastos'),
+  };
 };
 
 const normalizarCategoria = (c) => {
@@ -119,10 +108,9 @@ const create = async (user, data) => {
 };
 
 const findOwned = async (id, user) => {
-  const gasto = await prisma.gasto.findUnique({ where: { id: Number(id) }, include: { pyme: true } });
+  const gasto = await prisma.gasto.findUnique({ where: { id: Number(id) } });
   if (!gasto) throw new ApiError(404, 'Gasto no encontrado');
-  if (!(await tieneAcceso(gasto, user))) throw new ApiError(403, 'No tiene acceso a este gasto');
-  await exigirCapacidad(user, gasto.pymeId, 'gestionarGastos');
+  await exigirCapacidadEnSede(user, gasto, 'gestionarGastos');
   return gasto;
 };
 
@@ -137,7 +125,13 @@ const update = async (id, user, data) => {
     if (!Number.isFinite(monto) || monto <= 0) throw new ApiError(400, 'El monto debe ser mayor a 0');
     patch.monto = monto;
   }
-  if (data.sedeId !== undefined) patch.sedeId = data.sedeId ? Number(data.sedeId) : null;
+  if (data.sedeId !== undefined) {
+    const sedeId = data.sedeId ? Number(data.sedeId) : null;
+    if (sedeId !== gasto.sedeId) {
+      await exigirSedeDestino(user, { pymeId: gasto.pymeId, sedeId }, 'gestionarGastos');
+      patch.sedeId = sedeId;
+    }
+  }
 
   return prisma.gasto.update({
     where: { id: gasto.id },

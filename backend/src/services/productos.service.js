@@ -2,9 +2,22 @@ const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const iaSync = require('../lib/iaSync');
 const { registrarStock } = require('../lib/stockDiario.util');
-const { accesoCondiciones, accesoWhere, cumpleAcceso, tieneAcceso, resolverSedeId } = require('./acceso.util');
-const { exigirCapacidad, ocultarCosto } = require('./permisos');
+const {
+  accesoCondiciones, accesoWhere, cumpleAcceso, tieneAcceso, resolverSedeId,
+  exigirCapacidadEnSede, exigirSedeDestino, resolverSedeDestino,
+} = require('./acceso.util');
+const { ocultarCosto } = require('./permisos');
 const { UNIDADES_GRANEL } = require('../lib/unidades.util');
+
+// Únicos campos que se aceptan del cliente. `pymeId` y `sedeId` van aparte porque
+// exigen permiso en el destino; el resto del body (id, relaciones) se ignora.
+const CAMPOS_PRODUCTO = [
+  'nombre', 'descripcion', 'codigo', 'categoria', 'precioVenta', 'costo', 'leadTimeDias', 'stockSeguridad',
+  'estado', 'granel', 'unidadVenta', 'unidadesPorCaja', 'codigoCaja', 'precioCaja', 'costoCaja',
+];
+const CAMPOS_INVENTARIO = ['stockActual', 'stockMinimo', 'stockMaximo', 'ubicacion'];
+
+const elegir = (data, campos) => Object.fromEntries(campos.filter((c) => c in data).map((c) => [c, data[c]]));
 
 // Presentación en caja: `unidadesPorCaja` >= 2 la habilita; si no, los tres
 // campos de caja se anulan (un producto sin caja no arrastra precio/código de
@@ -84,6 +97,13 @@ const findOwned = async (id, user) => {
   return producto;
 };
 
+const findEditable = async (id, user) => {
+  const producto = await prisma.producto.findUnique({ where: { id: Number(id) }, include: { pyme: true } });
+  if (!producto) throw new ApiError(404, 'Producto no encontrado');
+  await exigirCapacidadEnSede(user, producto, 'gestionarProductos');
+  return producto;
+};
+
 const list = async (user, { pymeId, sedeId, search } = {}) => {
   const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
 
@@ -118,29 +138,14 @@ const getById = async (id, user) => {
 };
 
 const create = async (user, data) => {
-  const { inventario, ...rest } = data;
-  const productoData = normalizarGranel(normalizarCamposCaja(rest));
+  const { inventario } = data;
+  const productoData = normalizarGranel(normalizarCamposCaja(elegir(data, CAMPOS_PRODUCTO)));
 
   const pyme = await prisma.pyme.findUnique({
-    where: { id: Number(productoData.pymeId) },
+    where: { id: Number(data.pymeId) },
   });
   if (!pyme) throw new ApiError(404, 'PYME no encontrada');
-  await exigirCapacidad(user, pyme.id, 'gestionarProductos');
-
-  let sedeId = productoData.sedeId ? Number(productoData.sedeId) : null;
-  if (user.rol !== 'ADMIN' && pyme.userId !== user.id) {
-    const membresia = await prisma.pyme_membresia.findFirst({
-      where: { pymeId: pyme.id, userId: user.id, activo: true },
-    });
-    if (!membresia) throw new ApiError(403, 'No tiene acceso a esta PYME');
-    // Restringido a una sede: esa manda, no puede crear en otra.
-    if (membresia.sedeId) {
-      if (sedeId && sedeId !== membresia.sedeId) {
-        throw new ApiError(403, 'No tiene acceso a esa sede');
-      }
-      sedeId = membresia.sedeId;
-    }
-  }
+  const sedeId = await resolverSedeDestino(user, { pymeId: pyme.id, sedeId: data.sedeId }, 'gestionarProductos');
 
   const margen = productoData.precioVenta - productoData.costo;
 
@@ -171,16 +176,7 @@ const create = async (user, data) => {
 const bulkCreate = async (user, { pymeId, productos: filas }) => {
   const pyme = await prisma.pyme.findUnique({ where: { id: Number(pymeId) } });
   if (!pyme) throw new ApiError(404, 'PYME no encontrada');
-  await exigirCapacidad(user, pyme.id, 'gestionarProductos');
-
-  let sedeId = null;
-  if (user.rol !== 'ADMIN' && pyme.userId !== user.id) {
-    const membresia = await prisma.pyme_membresia.findFirst({
-      where: { pymeId: pyme.id, userId: user.id, activo: true },
-    });
-    if (!membresia) throw new ApiError(403, 'No tiene acceso a esta PYME');
-    sedeId = membresia.sedeId;
-  }
+  const sedeId = await resolverSedeDestino(user, { pymeId: pyme.id }, 'gestionarProductos');
   const sede = sedeId ? await prisma.sede.findUnique({ where: { id: sedeId } }) : null;
 
   const resultado = { creados: 0, errores: [] };
@@ -276,9 +272,18 @@ const bulkCreate = async (user, { pymeId, productos: filas }) => {
 };
 
 const update = async (id, user, data) => {
-  const producto = await findOwned(id, user);
-  await exigirCapacidad(user, producto.pymeId, 'gestionarProductos');
-  const { inventario, ...rest } = data;
+  const producto = await findEditable(id, user);
+  const rest = elegir(data, CAMPOS_PRODUCTO);
+  const inventario = data.inventario ? elegir(data.inventario, CAMPOS_INVENTARIO) : null;
+
+  // Mover el producto exige el permiso también en el destino. Al cambiar de PYME
+  // la sede anterior deja de valer: queda sin sede salvo que se pida una.
+  const pymeId = data.pymeId ? Number(data.pymeId) : producto.pymeId;
+  const sedeActual = pymeId === producto.pymeId ? producto.sedeId : null;
+  const sedePedida = data.sedeId ? Number(data.sedeId) : null;
+  const sedeId = data.sedeId === undefined ? sedeActual : sedePedida;
+  const cambiaDestino = pymeId !== producto.pymeId || sedeId !== producto.sedeId;
+  if (cambiaDestino) await exigirSedeDestino(user, { pymeId, sedeId }, 'gestionarProductos');
 
   // Solo se tocan los campos de caja / granel si el request los trae (el form
   // de producto los manda siempre; "asignar código" desde el POS o la edición
@@ -292,7 +297,7 @@ const update = async (id, user, data) => {
 
   if (tocaCaja) {
     await validarCodigoCaja(
-      producto.pymeId,
+      pymeId,
       productoData.codigoCaja,
       productoData.codigo ?? producto.codigo,
       producto.id
@@ -301,7 +306,7 @@ const update = async (id, user, data) => {
 
   const updated = await prisma.producto.update({
     where: { id: producto.id },
-    data: productoData,
+    data: { ...productoData, ...(cambiaDestino ? { pymeId, sedeId } : {}) },
   });
 
   if (inventario) {
@@ -310,6 +315,7 @@ const update = async (id, user, data) => {
       update: inventario,
       create: {
         productoId: producto.id,
+        sedeId,
         stockActual: inventario.stockActual ?? 0,
         stockMinimo: inventario.stockMinimo ?? 5,
         stockMaximo: inventario.stockMaximo ?? null,
@@ -323,8 +329,7 @@ const update = async (id, user, data) => {
 };
 
 const remove = async (id, user) => {
-  const producto = await findOwned(id, user);
-  await exigirCapacidad(user, producto.pymeId, 'gestionarProductos');
+  const producto = await findEditable(id, user);
   await prisma.$transaction([
     prisma.venta.deleteMany({ where: { productoId: producto.id } }),
     prisma.prediccion.deleteMany({ where: { productoId: producto.id } }),

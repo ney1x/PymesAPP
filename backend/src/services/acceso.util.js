@@ -2,6 +2,8 @@ const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const { CAPACIDADES, ocultarCostoVenta } = require('./permisos');
 
+const SIN_CAPACIDAD = 'Tu rol no tiene permiso para esta acción';
+
 // Condiciones OR que describen todo lo que el usuario puede ver a nivel
 // pyme+sede: ADMIN sin restricción, dueño histórico ve toda su(s) pyme(s),
 // cada membresía sin sedeId ve toda la pyme, y con sedeId solo esa sede.
@@ -98,13 +100,44 @@ const tieneCapacidadEnAlgunaSede = async (user, pymeId, capacidad) => {
 // a las condiciones de acceso.
 const alcanceConCapacidad = async (user, capacidad, { pymeId, sedeId } = {}) => {
   if (pymeId && !(await tieneCapacidadEnAlgunaSede(user, pymeId, capacidad))) {
-    throw new ApiError(403, 'Tu rol no tiene permiso para esta acción');
+    throw new ApiError(403, SIN_CAPACIDAD);
   }
   return {
     ...(await accesoWhere(user, null, capacidad)),
     ...(pymeId ? { pymeId: Number(pymeId) } : {}),
     ...(sedeId ? { sedeId: Number(sedeId) } : {}),
   };
+};
+
+// Para guardar: exige que alguna membresía dé la capacidad justo en la sede de la
+// entidad ({ pymeId, sedeId }). Sin sede, solo vale un rol en toda la PYME.
+const exigirCapacidadEnSede = async (user, entidad, capacidad) => {
+  if (!cumpleAcceso(entidad, await accesoCondiciones(user, capacidad))) {
+    throw new ApiError(403, SIN_CAPACIDAD);
+  }
+};
+
+// Igual, para la sede de destino que pide el cliente: además debe ser de esa PYME.
+const exigirSedeDestino = async (user, { pymeId, sedeId }, capacidad) => {
+  await exigirCapacidadEnSede(user, { pymeId, sedeId }, capacidad);
+  if (sedeId !== null && !(await prisma.sede.findFirst({ where: { id: sedeId, pymeId } }))) {
+    throw new ApiError(400, 'La sede no pertenece a esta PYME');
+  }
+};
+
+// Sede donde se crea un registro. Sin sede pedida: toda la PYME (null) si el rol
+// la cubre; si no, la primera sede donde el rol da la capacidad.
+const resolverSedeDestino = async (user, { pymeId, sedeId }, capacidad) => {
+  if (sedeId) {
+    const pedida = Number(sedeId);
+    await exigirSedeDestino(user, { pymeId, sedeId: pedida }, capacidad);
+    return pedida;
+  }
+  const condiciones = await accesoCondiciones(user, capacidad);
+  if (cumpleAcceso({ pymeId, sedeId: null }, condiciones)) return null;
+  const propia = condiciones.find((c) => c.pymeId === pymeId);
+  if (!propia) throw new ApiError(403, SIN_CAPACIDAD);
+  return propia.sedeId;
 };
 
 // Quita el costo de las ventas (con su producto incluido) que el usuario no puede
@@ -118,5 +151,6 @@ const ocultarCostosDeVentas = async (user, ventas) => {
 
 module.exports = {
   accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso, tieneAcceso,
-  tieneCapacidadEnAlgunaSede, resolverSedeId, ocultarCostosDeVentas,
+  tieneCapacidadEnAlgunaSede, resolverSedeId, exigirCapacidadEnSede, exigirSedeDestino,
+  resolverSedeDestino, ocultarCostosDeVentas,
 };
