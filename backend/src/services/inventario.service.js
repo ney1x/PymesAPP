@@ -1,21 +1,21 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const {
-  accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso, resolverSedeId,
-  exigirCapacidadEnSede,
+  accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso, exigirCapacidadEnSede,
 } = require('./acceso.util');
 const { ocultarCosto } = require('./permisos');
 const { registrarStock } = require('../lib/stockDiario.util');
 const { factorBase } = require('../lib/unidades.util');
 
 const list = async (user, { alertas, pymeId, sedeId } = {}) => {
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
-
   const inventarios = await prisma.inventario.findMany({
     where: {
       ...(await accesoWhere(user, 'producto')),
-      ...(pymeId ? { producto: { pymeId: Number(pymeId) } } : {}),
-      ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
+      // El filtro se suma (AND) al acceso. Manda la sede actual del producto.
+      producto: {
+        ...(pymeId ? { pymeId: Number(pymeId) } : {}),
+        ...(sedeId ? { sedeId: Number(sedeId) } : {}),
+      },
     },
     include: {
       producto: { include: { pyme: true } },

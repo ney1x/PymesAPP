@@ -323,3 +323,23 @@ test('el detalle de un producto sin sede oculta el costo si ningún rol lo permi
   assert.equal((await productosService.getById(3, DUENO)).costo, 5);
   assert.equal((await productosService.getById(3, como(miembro('ANALISTA', null)))).costo, 5);
 });
+
+test('inventario y productos: con dos sedes se ven las dos, y el filtro respeta la elegida', async () => {
+  for (const roles of [[NORTE, SUR], [SUR, NORTE]]) {
+    const user = como(...roles.map((sedeId) => miembro('INVENTARIO', sedeId)));
+    for (const listar of [inventarioService.list, productosService.list]) {
+      assert.deepEqual(sedesDe(await listar(user, { pymeId: PYME })), [NORTE, SUR]);
+      assert.deepEqual(sedesDe(await listar(user, { pymeId: PYME, sedeId: String(SUR) })), [SUR]);
+      assert.deepEqual(sedesDe(await listar(user, { sedeId: NORTE })), [NORTE]);
+    }
+  }
+});
+
+test('inventario y productos: pedir una sede ajena no muestra sus datos', async () => {
+  const user = como(miembro('INVENTARIO', NORTE));
+  for (const listar of [inventarioService.list, productosService.list]) {
+    assert.deepEqual(sedesDe(await listar(user, { pymeId: PYME })), [NORTE]);
+    assert.deepEqual(await listar(user, { pymeId: PYME, sedeId: SUR }), []);
+    assert.deepEqual(sedesDe(await listar(DUENO, { pymeId: PYME, sedeId: SUR })), [SUR]);
+  }
+});

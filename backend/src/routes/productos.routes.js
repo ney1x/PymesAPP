@@ -55,6 +55,7 @@ router.post(
   '/importar',
   validate([
     body('pymeId').isInt().withMessage('pymeId es obligatorio'),
+    body('sedeId').optional({ nullable: true }).isInt().withMessage('sedeId inválido'),
     body('productos').isArray({ min: 1 }).withMessage('productos debe ser un arreglo no vacío'),
   ]),
   asyncHandler(async (req, res) => {

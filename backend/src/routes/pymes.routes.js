@@ -138,6 +138,17 @@ router.get(
   })
 );
 
+router.get(
+  '/:id/sedes/destino',
+  idParam,
+  validate([query('capacidad').isIn(['gestionarProductos']).withMessage('capacidad inválida')]),
+  requirePymeRole('OWNER', 'VENDEDOR', 'INVENTARIO', 'ANALISTA'),
+  asyncHandler(async (req, res) => {
+    const destino = await pymesService.sedesDestino(req.user, req.params.id, req.query.capacidad);
+    res.json({ ok: true, ...destino });
+  })
+);
+
 router.post(
   '/:id/sedes',
   idParam,

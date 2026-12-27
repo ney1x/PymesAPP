@@ -267,6 +267,17 @@ const listSedes = async (pymeId) => {
   });
 };
 
+// Sedes donde el rol del usuario da la capacidad, para elegir dónde crear algo.
+// `todaLaPyme`: además puede dejarlo sin sede.
+const sedesDestino = async (user, pymeId, capacidad) => {
+  const id = Number(pymeId);
+  const [sedes, condiciones] = await Promise.all([listSedes(id), accesoCondiciones(user, capacidad)]);
+  return {
+    sedes: sedes.filter((s) => cumpleAcceso({ pymeId: id, sedeId: s.id }, condiciones)),
+    todaLaPyme: cumpleAcceso({ pymeId: id, sedeId: null }, condiciones),
+  };
+};
+
 const createSede = async (pymeId, data) => {
   return prisma.sede.create({
     data: {
@@ -306,7 +317,7 @@ module.exports = {
   updateMiembro,
   removeMiembro,
   leaveMembresia,
-  listSedes,
+  listSedes, sedesDestino,
   createSede,
   updateSede,
   removeSede,
