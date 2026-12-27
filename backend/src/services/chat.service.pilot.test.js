@@ -1234,9 +1234,9 @@ test('PERMISOS: con varias PYMES solo se suman aquellas donde el rol lo permite'
     prisma.venta.findMany = async (args) => { consultas.push(args.where); return []; };
     try {
       await preguntarSinLLM(['cual es el producto mas rentable'], EMPLEADO);
-      assert.deepEqual(consultas[0].pymeId, { in: [pymeSeed] });
+      assert.deepEqual(consultas[0].OR, [{ pymeId: pymeSeed }]);
       await preguntarSinLLM(['cual es el producto mas vendido'], EMPLEADO);
-      assert.deepEqual(consultas[1].pymeId, { in: [pymeSeed, -101] });
+      assert.deepEqual(consultas[1].OR, [{ pymeId: pymeSeed }, { pymeId: -101 }]);
     } finally {
       prisma.venta.findMany = original;
     }
