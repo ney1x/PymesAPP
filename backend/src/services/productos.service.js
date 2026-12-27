@@ -2,8 +2,8 @@ const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const iaSync = require('../lib/iaSync');
 const { registrarStock } = require('../lib/stockDiario.util');
-const { accesoWhere, tieneAcceso, resolverSedeId } = require('./acceso.util');
-const { exigirCapacidad, tieneCapacidad, pymeIdsConCapacidad, ocultarCosto } = require('./permisos');
+const { accesoCondiciones, accesoWhere, cumpleAcceso, tieneAcceso, resolverSedeId } = require('./acceso.util');
+const { exigirCapacidad, tieneCapacidad, ocultarCosto } = require('./permisos');
 const { UNIDADES_GRANEL } = require('../lib/unidades.util');
 
 // Presentación en caja: `unidadesPorCaja` >= 2 la habilita; si no, los tres
@@ -103,15 +103,8 @@ const list = async (user, { pymeId, sedeId, search } = {}) => {
     orderBy: { createdAt: 'desc' },
   });
 
-  if (pymeId) {
-    if (await tieneCapacidad(user, pymeId, 'verCostoProducto')) return productos;
-    return productos.map((p) => ocultarCosto(p));
-  }
-
-  const idsConCosto = await pymeIdsConCapacidad(user, 'verCostoProducto');
-  if (idsConCosto === null) return productos; // ADMIN global
-  const permitidos = new Set(idsConCosto);
-  return productos.map((p) => (permitidos.has(p.pymeId) ? p : ocultarCosto(p)));
+  const condicionesCosto = await accesoCondiciones(user, 'verCostoProducto');
+  return productos.map((p) => (cumpleAcceso(p, condicionesCosto) ? p : ocultarCosto(p)));
 };
 
 const getById = async (id, user) => {

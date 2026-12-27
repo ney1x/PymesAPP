@@ -1,6 +1,6 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
-const { accesoWhere, tieneAcceso, resolverSedeId } = require('./acceso.util');
+const { accesoWhere, alcanceConCapacidad, tieneAcceso, resolverSedeId } = require('./acceso.util');
 const { exigirCapacidad } = require('./permisos');
 const { registrarStock } = require('../lib/stockDiario.util');
 const { factorBase } = require('../lib/unidades.util');
@@ -132,10 +132,9 @@ const crearAjuste = async (user, { productoId, motivo, cantidad, stockContado, n
 
 const listAjustes = async (user, { pymeId, desde, hasta } = {}) => {
   if (!pymeId) throw new ApiError(400, 'pymeId es requerido');
-  await exigirCapacidad(user, pymeId, 'verInventario');
   return prisma.ajuste_inventario.findMany({
     where: {
-      pymeId: Number(pymeId),
+      ...(await alcanceConCapacidad(user, 'verInventario', { pymeId })),
       ...(desde || hasta
         ? { fecha: { ...(desde ? { gte: new Date(desde) } : {}), ...(hasta ? { lte: new Date(hasta) } : {}) } }
         : {}),

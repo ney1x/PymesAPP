@@ -1,7 +1,7 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
-const { accesoWhere, tieneAcceso, resolverSedeId } = require('./acceso.util');
-const { exigirCapacidad, pymeIdsConCapacidad } = require('./permisos');
+const { alcanceConCapacidad, tieneAcceso } = require('./acceso.util');
+const { exigirCapacidad } = require('./permisos');
 const { resolverRango } = require('../lib/periodo.util');
 
 // Categorías sugeridas de gasto operativo. `categoria` en la BD es string
@@ -23,14 +23,10 @@ const GASTO_CATEGORIAS = [
 
 // Igual criterio que facturas/predicciones: con pymeId puntual, sin la
 // capacidad `verReportesFinancieros` es 403 real; en "todas mis PYMES" se
-// filtra a las que sí la dan en vez de tirar error.
+// filtra a las sedes que sí la dan en vez de tirar error.
 // Acepta `desde`/`hasta` explícitos o el atajo `rango` (este-mes, mes-pasado,
 // trimestre, anio) — el mismo que entiende el panel de Contabilidad.
 const buildWhere = async (user, { pymeId, sedeId, desde, hasta, rango, categoria } = {}) => {
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
-  if (pymeId) await exigirCapacidad(user, pymeId, 'verReportesFinancieros');
-  const idsConVista = pymeId ? null : await pymeIdsConCapacidad(user, 'verReportesFinancieros');
-
   const fechaWhere = desde || hasta || rango
     ? (() => {
         const r = resolverRango({ rango, desde, hasta });
@@ -39,10 +35,7 @@ const buildWhere = async (user, { pymeId, sedeId, desde, hasta, rango, categoria
     : {};
 
   return {
-    ...(await accesoWhere(user)),
-    ...(pymeId ? { pymeId: Number(pymeId) } : {}),
-    ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
-    ...(idsConVista ? { pymeId: { in: idsConVista } } : {}),
+    ...(await alcanceConCapacidad(user, 'verReportesFinancieros', { pymeId, sedeId })),
     ...(categoria ? { categoria } : {}),
     ...fechaWhere,
   };

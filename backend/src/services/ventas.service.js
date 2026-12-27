@@ -1,8 +1,8 @@
 const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const facturasService = require('./facturas.service');
-const { accesoWhere, resolverSedeId } = require('./acceso.util');
-const { exigirCapacidad, tieneCapacidad, pymeIdsConCapacidad, ocultarCostoVenta } = require('./permisos');
+const { accesoCondiciones, accesoWhere, alcanceConCapacidad, cumpleAcceso } = require('./acceso.util');
+const { ocultarCostoVenta } = require('./permisos');
 const { factorBase } = require('../lib/unidades.util');
 
 // Unidades vendidas de una línea en la unidad en que se piensa el producto:
@@ -17,12 +17,8 @@ const unidadesDeVenta = (v) => {
 const redondear1 = (n) => Math.round(n * 10) / 10;
 
 const list = async (user, { pymeId, sedeId, desde, hasta } = {}) => {
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
-
   const where = {
-    ...(await accesoWhere(user)),
-    ...(pymeId ? { pymeId: Number(pymeId) } : {}),
-    ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
+    ...(await alcanceConCapacidad(user, 'verVentas', { pymeId, sedeId })),
     ...(desde || hasta
       ? {
           fecha: {
@@ -39,15 +35,8 @@ const list = async (user, { pymeId, sedeId, desde, hasta } = {}) => {
     orderBy: { fecha: 'desc' },
   });
 
-  if (pymeId) {
-    if (await tieneCapacidad(user, pymeId, 'verCostoProducto')) return ventas;
-    return ventas.map((v) => ocultarCostoVenta(v));
-  }
-
-  const idsConCosto = await pymeIdsConCapacidad(user, 'verCostoProducto');
-  if (idsConCosto === null) return ventas; // ADMIN global
-  const permitidos = new Set(idsConCosto);
-  return ventas.map((v) => (permitidos.has(v.pymeId) ? v : ocultarCostoVenta(v)));
+  const condicionesCosto = await accesoCondiciones(user, 'verCostoProducto');
+  return ventas.map((v) => (cumpleAcceso(v, condicionesCosto) ? v : ocultarCostoVenta(v)));
 };
 
 // Venta de una sola línea (botón rápido "Vender" de Inventario.jsx,
@@ -93,22 +82,11 @@ const historialProducto = async (user, productoId, dias = 30, periodo = null) =>
   }));
 };
 
-// Alcance de un agregado: solo las PYMES y sedes donde el rol del usuario da la
-// capacidad (puede tener roles distintos en cada una). Con `pymeId` puntual,
-// además la exige.
-const alcanceConCapacidad = async (user, pymeId, capacidad) => {
-  if (pymeId) await exigirCapacidad(user, pymeId, capacidad);
-  return {
-    ...(await accesoWhere(user, null, capacidad)),
-    ...(pymeId ? { pymeId: Number(pymeId) } : {}),
-  };
-};
-
 // Total vendido por el negocio entre dos fechas.
 const totalPeriodo = async (user, { desde, hasta }) => {
   const ventas = await prisma.venta.findMany({
     where: {
-      ...(await alcanceConCapacidad(user, null, 'verVentas')),
+      ...(await alcanceConCapacidad(user, 'verVentas')),
       fecha: { gte: desde, lte: hasta },
     },
     select: { id: true, total: true, facturaId: true },
@@ -134,15 +112,11 @@ const totalPeriodo = async (user, { desde, hasta }) => {
  * esa seria una pregunta distinta (inventario sin movimiento).
  */
 const rankingVentas = async (user, { pymeId, sedeId, categoria, dias, orden = 'DESC' } = {}) => {
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
   const desde = dias ? new Date(Date.now() - dias * 24 * 60 * 60 * 1000) : null;
-
-  const alcance = await alcanceConCapacidad(user, pymeId, 'verVentas');
 
   const ventas = await prisma.venta.findMany({
     where: {
-      ...alcance,
-      ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
+      ...(await alcanceConCapacidad(user, 'verVentas', { pymeId, sedeId })),
       ...(desde ? { fecha: { gte: desde } } : {}),
       ...(categoria ? { producto: { categoria } } : {}),
     },
@@ -182,15 +156,11 @@ const menosVendido = (user, opts = {}) => rankingVentas(user, { ...opts, orden: 
  * (eso es otro dato, calculado por predicciones.service para otro proposito).
  */
 const rankingRentabilidad = async (user, { pymeId, sedeId, categoria, dias, orden = 'DESC' } = {}) => {
-  const sedeIdFinal = await resolverSedeId(pymeId, user, sedeId);
   const desde = dias ? new Date(Date.now() - dias * 24 * 60 * 60 * 1000) : null;
-
-  const alcance = await alcanceConCapacidad(user, pymeId, 'verReportesFinancieros');
 
   const ventas = await prisma.venta.findMany({
     where: {
-      ...alcance,
-      ...(sedeIdFinal ? { sedeId: sedeIdFinal } : {}),
+      ...(await alcanceConCapacidad(user, 'verReportesFinancieros', { pymeId, sedeId })),
       ...(desde ? { fecha: { gte: desde } } : {}),
       ...(categoria ? { producto: { categoria } } : {}),
     },
@@ -244,13 +214,11 @@ const menosRentable = (user, opts = {}) => rankingRentabilidad(user, { ...opts, 
 // semana mueve más unidades — la pregunta que motivó agregar sedes.
 const comparativaSedes = async (user, { pymeId, dias } = {}) => {
   if (!pymeId) throw new ApiError(400, 'pymeId es obligatorio para comparar sedes');
-  await exigirCapacidad(user, pymeId, 'verReportesFinancieros');
   const desde = dias ? new Date(Date.now() - dias * 24 * 60 * 60 * 1000) : null;
 
   const ventas = await prisma.venta.findMany({
     where: {
-      ...(await accesoWhere(user)),
-      pymeId: Number(pymeId),
+      ...(await alcanceConCapacidad(user, 'verReportesFinancieros', { pymeId })),
       ...(desde ? { fecha: { gte: desde } } : {}),
     },
     select: { sedeId: true, cantidad: true, factorPresentacion: true, total: true, fecha: true },
