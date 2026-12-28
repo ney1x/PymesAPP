@@ -227,6 +227,8 @@ El motor prueba varios modelos en cascada por cada predicción, del más especí
 
 El motor usa histórico de ventas, medias móviles, lags, variaciones de precio, calendario y variables temporales, según el modelo. `backend/src/lib/iaSync.js` espeja cada venta real hacia el esquema que leen estos modelos, así que se alimentan de datos reales de la PYME (categoría, precio) además del historial de ventas.
 
+Cada producto se guarda en el motor con una clave propia de su negocio, no con el código de barras, así que dos negocios que venden lo mismo no mezclan su demanda. Al arrancar, el backend pasa a estas claves el historial guardado con las anteriores (`backend/src/lib/motorHistorial.js`); lo que no es con seguridad de un solo negocio se rehace con sus ventas y lo original queda archivado, fuera de las predicciones.
+
 Actualmente el motor se encuentra integrado al botón **Generar Predicción** de la aplicación y a la herramienta `predecir_demanda` del asistente conversacional.
 
 ---

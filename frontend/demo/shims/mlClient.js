@@ -13,12 +13,9 @@ const DIA_MS = 24 * 60 * 60 * 1000;
 const VENTANA_DIAS = 84;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-const predict = async ({ itemId, storeId, horizonteDias = 7 }) => {
-  const candidatos = await prisma.producto.findMany({ where: { codigo: String(itemId) } });
-  const producto =
-    candidatos.find((p) => String(p.sedeId ?? p.pymeId) === String(storeId)) ||
-    candidatos.find((p) => String(p.pymeId) === String(storeId)) ||
-    candidatos[0];
+// `itemId` es `producto-<id>` (ver claveMotor en backend/src/lib/motor.util.js).
+const predict = async ({ itemId, horizonteDias = 7 }) => {
+  const producto = await prisma.producto.findUnique({ where: { id: Number(itemId.replace('producto-', '')) } });
   if (!producto) throw new Error('Producto sin historial para predecir');
 
   const hoy = new Date();

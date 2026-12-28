@@ -1,9 +1,14 @@
 // Consultas al motor de predicción, que recibe un producto por llamada.
 
-// Tienda con la que el motor conoce a un producto. Tiene que ser la misma con la
-// que iaSync registra sus ventas (la sede, o la PYME si no tiene): con otra, el
-// motor responde "sin datos".
-const tiendaDe = (producto) => String(producto.sedeId ?? producto.pymeId);
+// Con qué nombre conoce el motor a un producto y a su tienda (la sede, o la PYME
+// si no tiene). iaSync guarda las ventas con estas claves y las consultas usan las
+// mismas: con otras, el motor responde "sin datos".
+// El código de barras no sirve de clave: varios negocios venden el mismo. El número
+// de la sede tampoco: puede coincidir con el de otra PYME.
+const claveMotor = ({ id, pymeId, sedeId }) => ({
+  itemId: `producto-${id}`,
+  storeId: sedeId ? `pyme-${pymeId}-sede-${sedeId}` : `pyme-${pymeId}`,
+});
 
 const LIMITE = 8;
 
@@ -27,4 +32,4 @@ const enParalelo = async (elementos, fn, limite = LIMITE) => {
   return resultados;
 };
 
-module.exports = { tiendaDe, enParalelo };
+module.exports = { claveMotor, enParalelo };

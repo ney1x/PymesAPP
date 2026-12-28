@@ -7,7 +7,7 @@ const {
 const { ocultarCosto } = require('./permisos');
 const { factorBase } = require('../lib/unidades.util');
 const { heuristicaDemanda } = require('../lib/heuristica.util');
-const { tiendaDe, enParalelo } = require('../lib/motor.util');
+const { claveMotor, enParalelo } = require('../lib/motor.util');
 
 const historicoDeProducto = async (productoId, dias = 90) => {
   const desde = new Date();
@@ -64,8 +64,7 @@ const _generarParaProducto = async (user, productoId, horizonteDiasInput) => {
   let prediccion;
   try {
     prediccion = await mlClient.predict({
-      itemId: producto.codigo,
-      storeId: tiendaDe(producto),
+      ...claveMotor(producto),
       horizonteDias,
     });
   } catch (err) {
@@ -166,8 +165,7 @@ const predecir = async (productoId, pymeId, horizonteDias = 7) => {
   let prediccion;
   try {
     prediccion = await mlClient.predict({
-      itemId: producto.codigo,
-      storeId: tiendaDe(producto),
+      ...claveMotor(producto),
       horizonteDias,
     });
   } catch (err) {

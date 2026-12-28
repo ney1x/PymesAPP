@@ -1,7 +1,7 @@
 const prisma = require('../lib/prisma');
 const mlClient = require('../lib/mlClient');
 const { accesoWhere } = require('./acceso.util');
-const { tiendaDe, enParalelo } = require('../lib/motor.util');
+const { claveMotor, enParalelo } = require('../lib/motor.util');
 
 const DIAS_FORECAST_DEFAULT = 30;
 
@@ -12,7 +12,7 @@ const MAX_RECORDADAS = 20000;
 const recordadas = new Map();
 
 const predecirDemanda = (producto, diasForecast) => {
-  const pedido = { itemId: producto.codigo, storeId: tiendaDe(producto), horizonteDias: diasForecast };
+  const pedido = { ...claveMotor(producto), horizonteDias: diasForecast };
   const clave = JSON.stringify(pedido);
   const previa = recordadas.get(clave);
   if (previa && previa.vence > Date.now()) return previa.prediccion;
