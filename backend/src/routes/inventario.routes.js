@@ -54,6 +54,7 @@ router.put(
   validate([
     param('id').isInt().withMessage('ID inválido'),
     body('stockActual').optional().isInt({ min: 0 }).withMessage('Stock inválido'),
+    body('stockAnterior').optional().isInt().withMessage('Stock anterior inválido'),
     body('stockMinimo').optional().isInt({ min: 0 }).withMessage('Stock mínimo inválido'),
     body('stockMaximo').optional().isInt({ min: 0 }).withMessage('Stock máximo inválido'),
     body('ubicacion').optional().isString(),

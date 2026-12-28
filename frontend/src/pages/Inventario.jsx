@@ -60,8 +60,9 @@ export default function Inventario() {
     () => (filtroPymeId ? pymesApi.sedes.list(filtroPymeId) : Promise.resolve({ sedes: [] })),
     [filtroPymeId]
   );
-  const { data, loading, error, run } = useAsync(
-    () => inventarioApi.list({ ...(filtroPymeId ? { pymeId: filtroPymeId } : {}), ...(filtroSedeId ? { sedeId: filtroSedeId } : {}) }),
+  const cargarInventario = () => inventarioApi.list({ ...(filtroPymeId ? { pymeId: filtroPymeId } : {}), ...(filtroSedeId ? { sedeId: filtroSedeId } : {}) });
+  const { data, loading, error, run, setData } = useAsync(
+    cargarInventario,
     [filtroPymeId, filtroSedeId]
   );
 
@@ -237,6 +238,17 @@ export default function Inventario() {
     }
   };
 
+  // El stock cambió con el formulario abierto: se trae el actual y se muestra ahí,
+  // sin perder lo demás que la persona ya escribió.
+  const actualizarStockDelForm = async () => {
+    const res = await cargarInventario().catch(() => null);
+    const actual = res?.inventarios?.find((i) => i.id === editing.id);
+    if (!actual || actual.stockActual === editing.stockActual) return;
+    setData(res);
+    setEditing(actual);
+    setForm((f) => ({ ...f, stockActual: stockADisplay(actual.stockActual, f.granel, f.unidadVenta) }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -260,6 +272,18 @@ export default function Inventario() {
       stockActual: enBase(form.stockActual),
       stockMinimo: enBase(form.stockMinimo),
     };
+    if (editing) {
+      const { granel, unidadVenta } = editing.producto;
+      const mismaUnidad = esGranel === !!granel && (!esGranel || form.unidadVenta === unidadVenta);
+      // Si no se tocó el stock, no se manda: guardarlo borraría lo que se haya
+      // vendido con el formulario abierto. Si se tocó, el backend lo compara con
+      // el que se veía al abrir.
+      if (mismaUnidad && Number(form.stockActual) === Number(stockADisplay(editing.stockActual, esGranel, unidadVenta))) {
+        delete inventarioPayload.stockActual;
+      } else {
+        inventarioPayload.stockAnterior = editing.stockActual;
+      }
+    }
 
     try {
       if (editing) {
@@ -302,6 +326,7 @@ export default function Inventario() {
       run();
     } catch (err) {
       setActionError(err.message);
+      if (editing && err.status === 409) await actualizarStockDelForm();
     } finally {
       setSaving(false);
     }
