@@ -329,9 +329,10 @@ const update = async (id, user, data) => {
 const remove = async (id, user) => {
   const producto = await findEditable(id, user);
   await prisma.$transaction([
+    // Primero el inventario, igual que una venta: en otro orden se bloquean entre sí.
+    prisma.inventario.deleteMany({ where: { productoId: producto.id } }),
     prisma.venta.deleteMany({ where: { productoId: producto.id } }),
     prisma.prediccion.deleteMany({ where: { productoId: producto.id } }),
-    prisma.inventario.deleteMany({ where: { productoId: producto.id } }),
     prisma.producto.delete({ where: { id: producto.id } }),
   ]);
   return producto;

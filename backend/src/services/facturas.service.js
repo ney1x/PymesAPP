@@ -133,6 +133,37 @@ const list = async (user, { pymeId, sedeId, desde, hasta } = {}) => {
   return facturas;
 };
 
+const errorSinStock = ({ producto, presentacion, factor }, disponible) => {
+  let detalle = `${disponible} unidades`;
+  if (presentacion === 'CAJA') {
+    detalle += ` (${Math.floor(disponible / factor)} cajas de ${factor})`;
+  } else if (presentacion === 'GRANEL') {
+    detalle = formatDesdeBase(disponible, producto.unidadVenta);
+  }
+  return new ApiError(400, `Stock insuficiente de "${producto.nombre}": quedan ${detalle}`);
+};
+
+// Descuenta el stock dentro de la transacción. La condición va en el mismo UPDATE:
+// revisar antes y descontar después deja que dos cajas vendan la última unidad.
+// Siempre en orden de id: con los mismos productos en distinto orden, dos ventas
+// se quedarían esperando una a la otra y la base cancelaría una.
+const descontarStock = async (tx, lineas) => {
+  const porProducto = new Map();
+  for (const l of lineas) {
+    const previo = porProducto.get(l.producto.id)?.unidades ?? 0;
+    porProducto.set(l.producto.id, { linea: l, unidades: previo + l.unidadesBase });
+  }
+  for (const [productoId, { linea, unidades }] of [...porProducto].sort(([a], [b]) => a - b)) {
+    const { count } = await tx.inventario.updateMany({
+      where: { productoId, stockActual: { gte: unidades } },
+      data: { stockActual: { decrement: unidades } },
+    });
+    if (count) continue;
+    const inventario = await tx.inventario.findUnique({ where: { productoId } });
+    if (inventario) throw errorSinStock(linea, inventario.stockActual);
+  }
+};
+
 // Toda venta pertenece a una factura, incluso una de un solo producto — el
 // carrito de Ventas.jsx, el botón rápido "Vender" de Inventario.jsx (vía
 // ventasService.create, que delega acá) y el asistente de IA terminan todos
@@ -163,16 +194,7 @@ const create = async (user, { pymeId, sedeId, lineas, montoRecibido }) => {
     const yaComprometido = baseComprometida.get(producto.id) || 0;
     const inventario = await prisma.inventario.findUnique({ where: { productoId: producto.id } });
     if (inventario && yaComprometido + resuelta.unidadesBase > inventario.stockActual) {
-      const disp = inventario.stockActual - yaComprometido;
-      let detalle;
-      if (resuelta.presentacion === 'CAJA') {
-        detalle = `${disp} unidades (${Math.floor(disp / resuelta.factor)} cajas de ${resuelta.factor})`;
-      } else if (resuelta.presentacion === 'GRANEL') {
-        detalle = formatDesdeBase(disp, producto.unidadVenta);
-      } else {
-        detalle = `${disp} unidades`;
-      }
-      throw new ApiError(400, `Stock insuficiente de "${producto.nombre}": quedan ${detalle}`);
+      throw errorSinStock({ producto, ...resuelta }, inventario.stockActual - yaComprometido);
     }
     baseComprometida.set(producto.id, yaComprometido + resuelta.unidadesBase);
 
@@ -190,6 +212,7 @@ const create = async (user, { pymeId, sedeId, lineas, montoRecibido }) => {
   const total = lineasResueltas.reduce((sum, l) => sum + l.total, 0);
 
   const facturaId = await prisma.$transaction(async (tx) => {
+    await descontarStock(tx, lineasResueltas);
     const creada = await tx.factura.create({
       data: {
         pymeId: pymeIdReal,
@@ -213,10 +236,6 @@ const create = async (user, { pymeId, sedeId, lineas, montoRecibido }) => {
           costoUnitario: l.costoUnitario,
           total: l.total,
         },
-      });
-      await tx.inventario.updateMany({
-        where: { productoId: l.producto.id },
-        data: { stockActual: { decrement: l.unidadesBase } },
       });
     }
 
