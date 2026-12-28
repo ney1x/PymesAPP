@@ -7,6 +7,7 @@ const {
 const { ocultarCosto } = require('./permisos');
 const { factorBase } = require('../lib/unidades.util');
 const { heuristicaDemanda } = require('../lib/heuristica.util');
+const { tiendaDe, enParalelo } = require('../lib/motor.util');
 
 const historicoDeProducto = async (productoId, dias = 90) => {
   const desde = new Date();
@@ -64,7 +65,7 @@ const _generarParaProducto = async (user, productoId, horizonteDiasInput) => {
   try {
     prediccion = await mlClient.predict({
       itemId: producto.codigo,
-      storeId: String(producto.sedeId ?? producto.pymeId),
+      storeId: tiendaDe(producto),
       horizonteDias,
     });
   } catch (err) {
@@ -121,10 +122,7 @@ const generarTodo = async (user, { pymeId, sedeId, horizonteDias } = {}) => {
     where: await alcanceConCapacidad(user, 'generarPredicciones', { pymeId, sedeId }),
   });
 
-  const resultados = [];
-  for (const producto of productos) {
-    resultados.push(await _generarParaProducto(user, producto.id, horizonteDias));
-  }
+  const resultados = await enParalelo(productos, (p) => _generarParaProducto(user, p.id, horizonteDias));
 
   const ranking = resultados.sort(
     (a, b) => b.rentabilidadPredicha - a.rentabilidadPredicha
@@ -169,7 +167,7 @@ const predecir = async (productoId, pymeId, horizonteDias = 7) => {
   try {
     prediccion = await mlClient.predict({
       itemId: producto.codigo,
-      storeId: String(producto.sedeId ?? producto.pymeId),
+      storeId: tiendaDe(producto),
       horizonteDias,
     });
   } catch (err) {
