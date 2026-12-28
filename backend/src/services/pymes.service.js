@@ -7,6 +7,14 @@ const { exigirCapacidad, ocultarCosto } = require('./permisos');
 // al crear la PYME (pyme.userId), nunca por este flujo de invitación.
 const ROLES_COMBINABLES = ['VENDEDOR', 'INVENTARIO', 'ANALISTA'];
 
+// Lo único que se toma del cuerpo de la petición. Dueño, PYME de la sede, inicio
+// del piloto y relaciones no se cambian por aquí: permitirían mover una sede a
+// otro negocio o quedarse con registros ajenos.
+const CAMPOS_PYME = ['nombre', 'tipo', 'sector', 'ciudad', 'direccion', 'telefono', 'descripcion'];
+const CAMPOS_SEDE = ['nombre', 'direccion', 'ciudad', 'activa'];
+
+const elegir = (data, campos) => Object.fromEntries(campos.filter((c) => c in data).map((c) => [c, data[c]]));
+
 const rolesValidos = (roles) =>
   Array.isArray(roles) && roles.length >= 1 && roles.every((r) => ROLES_COMBINABLES.includes(r));
 
@@ -88,7 +96,7 @@ const getById = async (id, user) => {
 
 const create = async (user, data) => {
   return prisma.pyme.create({
-    data: { ...data, userId: user.id },
+    data: { ...elegir(data, CAMPOS_PYME), userId: user.id },
   });
 };
 
@@ -98,7 +106,7 @@ const update = async (id, user, data) => {
   if (!(await canAccess(pyme, user))) throw new ApiError(403, 'No tiene acceso a esta PYME');
   await exigirCapacidad(user, pyme.id, 'gestionarPyme');
 
-  return prisma.pyme.update({ where: { id: pyme.id }, data });
+  return prisma.pyme.update({ where: { id: pyme.id }, data: elegir(data, CAMPOS_PYME) });
 };
 
 const remove = async (id, user) => {
@@ -297,7 +305,7 @@ const createSede = async (pymeId, data) => {
 const updateSede = async (pymeId, sedeId, data) => {
   const sede = await prisma.sede.findFirst({ where: { id: Number(sedeId), pymeId: Number(pymeId) } });
   if (!sede) throw new ApiError(404, 'Sede no encontrada');
-  return prisma.sede.update({ where: { id: sede.id }, data });
+  return prisma.sede.update({ where: { id: sede.id }, data: elegir(data, CAMPOS_SEDE) });
 };
 
 const removeSede = async (pymeId, sedeId) => {
