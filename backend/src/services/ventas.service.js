@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const ventasAgregadas = require('../lib/ventasAgregadas');
 const ApiError = require('../utils/ApiError');
 const facturasService = require('./facturas.service');
 const { accesoWhere, alcanceConCapacidad, ocultarCostosDeVentas } = require('./acceso.util');
@@ -214,13 +215,10 @@ const comparativaSedes = async (user, { pymeId, dias } = {}) => {
   if (!pymeId) throw new ApiError(400, 'pymeId es obligatorio para comparar sedes');
   const desde = dias ? new Date(Date.now() - dias * 24 * 60 * 60 * 1000) : null;
 
-  const ventas = await prisma.venta.findMany({
-    where: {
-      ...(await alcanceConCapacidad(user, 'verReportesFinancieros', { pymeId })),
-      ...(desde ? { fecha: { gte: desde } } : {}),
-    },
-    select: { sedeId: true, cantidad: true, factorPresentacion: true, total: true, fecha: true },
-  });
+  const ventas = await ventasAgregadas.porHora(
+    await alcanceConCapacidad(user, 'verReportesFinancieros', { pymeId }),
+    { desde }
+  );
 
   const sedes = await prisma.sede.findMany({ where: { pymeId: Number(pymeId) } });
   const nombrePorSede = new Map(sedes.map((s) => [s.id, s.nombre]));
@@ -236,10 +234,9 @@ const comparativaSedes = async (user, { pymeId, dias } = {}) => {
       ingresos: 0,
       porDiaSemana: Array.from({ length: 7 }, (_, i) => ({ dia: DIAS[i], unidades: 0 })),
     };
-    const unidadesBase = v.cantidad * (v.factorPresentacion ?? 1);
-    entry.unidades += unidadesBase;
-    entry.ingresos += v.total;
-    entry.porDiaSemana[v.fecha.getDay()].unidades += unidadesBase;
+    entry.unidades += v.unidades;
+    entry.ingresos += v.ingresos;
+    entry.porDiaSemana[v.hora.getDay()].unidades += v.unidades;
     porSede.set(key, entry);
   }
 
