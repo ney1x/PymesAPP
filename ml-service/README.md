@@ -13,8 +13,12 @@ consume en `POST /predict`.
 ### Ejemplo `/predict`
 
 ```json
-{ "itemId": "42", "storeId": "3", "horizonteDias": 7 }
+{ "itemId": "producto-42", "storeId": "pyme-1-sede-3", "horizonteDias": 7 }
 ```
+
+El backend arma estas claves en `backend/src/lib/motor.util.js`. Llevan el
+producto y el negocio, así dos negocios con el mismo código de barras no
+comparten demanda. Un producto sin sede usa `pyme-1`.
 
 Respuesta:
 
