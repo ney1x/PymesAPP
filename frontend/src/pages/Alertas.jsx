@@ -42,7 +42,10 @@ export default function Alertas() {
     [filtroPymeId]
   );
 
-  const loading = bajoStock.loading || reorden.loading;
+  // El stock bajo llega enseguida; las cantidades a pedir dependen del motor de
+  // predicción y pueden tardar: se muestran cuando estén, sin frenar lo demás.
+  const loading = bajoStock.loading;
+  const calculando = reorden.loading;
   const error = bajoStock.error || reorden.error;
 
   // Un mismo producto suele aparecer en las dos fuentes (bajo el mínimo
@@ -63,7 +66,7 @@ export default function Alertas() {
       });
     }
 
-    for (const r of reorden.data?.reorden || []) {
+    for (const r of (calculando ? null : reorden.data?.reorden) || []) {
       if (!r.comprar) continue;
       const existente = porProducto.get(r.producto.id) || {
         id: r.producto.id,
@@ -82,7 +85,7 @@ export default function Alertas() {
     }
 
     return Array.from(porProducto.values()).sort((a, b) => b.deficit - a.deficit);
-  }, [bajoStock.data, reorden.data]);
+  }, [bajoStock.data, reorden.data, calculando]);
 
   // Compartido entre el spotlight (solo la #1) y cada fila de la lista
   // completa — la misma regla de "cuándo mostrar cifra vs. pedir que la
@@ -90,7 +93,7 @@ export default function Alertas() {
   const evaluarAlerta = (a) => {
     const critico = a.stockActual === 0;
     const mostrarCifra = a.comprar && a.cantidad > 0;
-    const sinCifraCalculable = !mostrarCifra && (a.bajoMinimo || a.comprar);
+    const sinCifraCalculable = !calculando && !mostrarCifra && (a.bajoMinimo || a.comprar);
     return { critico, mostrarCifra, sinCifraCalculable };
   };
 
@@ -146,8 +149,13 @@ export default function Alertas() {
           Combina el stock mínimo configurado con la demanda estimada (30
           días) y el tiempo de entrega del proveedor.
         </p>
+        {!loading && calculando && alertas.length > 0 && (
+          <p className="muted" role="status">Calculando cuánto conviene pedir de cada producto…</p>
+        )}
         {loading ? (
           <Spinner label="Cargando alertas..." />
+        ) : alertas.length === 0 && calculando ? (
+          <Spinner label="Calculando qué conviene comprar..." />
         ) : alertas.length === 0 ? (
           <EmptyState
             title="Todo en orden"

@@ -15,7 +15,7 @@ const request = async (path, { method = 'GET', body } = {}) => {
     });
 
     if (!res.ok) {
-      throw new Error(`ML service responded ${res.status}`);
+      throw Object.assign(new Error(`ML service responded ${res.status}`), { status: res.status });
     }
 
     return await res.json();
