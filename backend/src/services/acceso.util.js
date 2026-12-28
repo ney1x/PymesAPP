@@ -51,18 +51,13 @@ const accesoWhere = async (user, relacion, capacidad = null) => {
 const cumpleAcceso = (entidad, condiciones) =>
   condiciones.some((c) => Object.entries(c).every(([campo, valor]) => entidad[campo] === valor));
 
-// Chequeo puntual sobre una entidad ya cargada (debe traer pymeId, sedeId y
-// pyme.userId). Usado en getById/update/remove donde ya se tiene el registro.
+// Para leer una entidad ya cargada (debe traer pymeId y sedeId): basta con que
+// alguna membresía cubra su sede. Una entidad sin sede la puede leer cualquier
+// miembro de la PYME; para guardar se usa exigirCapacidadEnSede, más estricta.
 const tieneAcceso = async (entidad, user) => {
-  if (user.rol === 'ADMIN') return true;
-  if (entidad.pyme?.userId === user.id) return true;
-
-  const membresia = await prisma.pyme_membresia.findFirst({
-    where: { pymeId: entidad.pymeId, userId: user.id, activo: true, estado: 'ACEPTADA' },
-  });
-  if (!membresia) return false;
-  if (membresia.sedeId && entidad.sedeId && membresia.sedeId !== entidad.sedeId) return false;
-  return true;
+  const condiciones = await accesoCondiciones(user);
+  return cumpleAcceso(entidad, condiciones)
+    || (!entidad.sedeId && condiciones.some((c) => c.pymeId === entidad.pymeId));
 };
 
 // ¿Alguna membresía del usuario en esta PYME, en cualquier sede, da la capacidad?

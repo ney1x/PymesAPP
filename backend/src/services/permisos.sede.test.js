@@ -6,6 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const prisma = require('../lib/prisma');
+const mlClient = require('../lib/mlClient');
 const chatService = require('./chat.service');
 const ventasService = require('./ventas.service');
 const facturasService = require('./facturas.service');
@@ -342,4 +343,61 @@ test('inventario y productos: pedir una sede ajena no muestra sus datos', async 
     assert.deepEqual(await listar(user, { pymeId: PYME, sedeId: SUR }), []);
     assert.deepEqual(sedesDe(await listar(DUENO, { pymeId: PYME, sedeId: SUR })), [SUR]);
   }
+});
+
+// --- Detalle y predicción de un producto ---
+const AJENO = { ...producto(9, 'De otra PYME', 601), pymeId: 9002, pyme: { userId: -99 } };
+const conProductos = () => {
+  const filas = [...PRODUCTOS.map((p) => ({ ...p, pyme: { userId: DUENO.id } })), AJENO];
+  prisma.producto.findUnique = async ({ where }) => structuredClone(filas.find((p) => p.id === where.id) ?? null);
+  const guardadas = [];
+  prisma.prediccion.create = async ({ data }) => { guardadas.push(data.productoId); return { id: 1, ...data }; };
+  mlClient.predict = async () => ({ demandaPredicha: 7, nivelConfianza: 0.5 });
+  return guardadas;
+};
+const enAmbosOrdenes = async (roles, prueba) => {
+  for (const orden of [roles, [...roles].reverse()]) await prueba(como(...orden));
+};
+
+test('el detalle de un producto se abre en cualquiera de las sedes de la persona', async () => {
+  conProductos();
+  await enAmbosOrdenes([miembro('INVENTARIO', NORTE), miembro('INVENTARIO', SUR)], async (user) => {
+    assert.equal((await productosService.getById(1, user)).nombre, 'Gaseosa');
+    assert.equal((await productosService.getById(2, user)).nombre, 'Jabon');
+  });
+  await enAmbosOrdenes(ANALISTA_NORTE, async (user) => {
+    assert.ok(conCosto(await productosService.getById(1, user)));
+    assert.ok(!conCosto(await productosService.getById(2, user)));
+  });
+});
+
+test('el detalle de un producto sigue cerrado fuera de las sedes de la persona', async () => {
+  conProductos();
+  const prohibido = { statusCode: 403 };
+  await assert.rejects(productosService.getById(2, como(miembro('INVENTARIO', NORTE))), prohibido);
+  await assert.rejects(productosService.getById(1, como()), prohibido);
+  for (const user of [como(miembro('INVENTARIO', null)), DUENO]) {
+    assert.equal((await productosService.getById(2, user)).nombre, 'Jabon');
+    await assert.rejects(productosService.getById(9, user), prohibido);
+  }
+  assert.equal((await productosService.getById(9, { id: 1, rol: 'ADMIN' })).id, 9);
+});
+
+test('tras una venta, la predicción se actualiza en cualquiera de las sedes del vendedor', async () => {
+  const guardadas = conProductos();
+  await enAmbosOrdenes([miembro('VENDEDOR', NORTE), miembro('VENDEDOR', SUR)], async (user) => {
+    for (const id of [1, 2]) await prediccionesService.generarParaProductoInterno(user, id);
+  });
+  assert.deepEqual(guardadas, [1, 2, 1, 2]);
+  await assert.rejects(prediccionesService.generarParaProductoInterno(como(miembro('VENDEDOR', NORTE)), 2), { statusCode: 403 });
+});
+
+test('generar la predicción de un producto exige la capacidad en su sede', async () => {
+  const guardadas = conProductos();
+  await enAmbosOrdenes([miembro('OWNER', SUR), miembro('VENDEDOR', NORTE)], async (user) => {
+    await prediccionesService.generarParaProducto(user, 2);
+    await assert.rejects(prediccionesService.generarParaProducto(user, 1), { statusCode: 403 });
+  });
+  await prediccionesService.generarParaProducto(DUENO, 1);
+  assert.deepEqual(guardadas, [2, 2, 1]);
 });
