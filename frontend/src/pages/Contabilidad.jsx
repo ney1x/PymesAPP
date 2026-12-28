@@ -3,7 +3,7 @@ import { Link, useOutletContext } from 'react-router-dom';
 import { contabilidadApi, gastosApi, pymesApi } from '../api';
 import { useAsync } from '../hooks/useAsync';
 import { usePymeFilter } from '../context/PymeFilterContext';
-import { puede } from '../constants/permisos';
+import { puede, puedeEnSede } from '../constants/permisos';
 import {
   Spinner, ErrorBox, PageHeader, EmptyState, Modal, Button, IconButton, money, moneyCompact, date,
 } from '../components/ui';
@@ -69,12 +69,19 @@ export default function Contabilidad() {
   const [duplicando, setDuplicando] = useState(false);
 
   const pymeActual = pymes.data?.pymes?.find((p) => String(p.id) === String(filtroPymeId));
-  const puedeGestionar = !!filtroPymeId && puede(pymeActual?.miRoles, 'gestionarGastos');
+  // Con una sede filtrada cuenta el rol en esa sede, no en las demás.
+  const puedeGestionar = !!filtroPymeId && (filtroSedeId
+    ? puedeEnSede(pymeActual, Number(filtroSedeId), 'gestionarGastos')
+    : puede(pymeActual?.miRoles, 'gestionarGastos'));
 
   const sedes = useAsync(
     () => (filtroPymeId ? pymesApi.sedes.list(filtroPymeId) : Promise.resolve({ sedes: [] })),
     [filtroPymeId]
   );
+
+  // Sedes donde puede registrar gastos; "Toda la PYME" exige un rol en toda ella.
+  const sedesGasto = (sedes.data?.sedes || []).filter((s) => puedeEnSede(pymeActual, s.id, 'gestionarGastos'));
+  const gastoEnTodaLaPyme = puedeEnSede(pymeActual, null, 'gestionarGastos');
 
   useEffect(() => { setFiltroSedeId(''); }, [filtroPymeId]);
 
@@ -532,12 +539,12 @@ export default function Contabilidad() {
               <label>Fecha</label>
               <input type="date" required value={form.fecha} onChange={(e) => setForm({ ...form, fecha: e.target.value })} />
             </div>
-            {(sedes.data?.sedes?.length ?? 0) > 1 && (
+            {sedesGasto.length > 1 && (
               <div className="form-group">
-                <label>Sede (opcional)</label>
-                <select value={form.sedeId} onChange={(e) => setForm({ ...form, sedeId: e.target.value })}>
-                  <option value="">Toda la PYME</option>
-                  {sedes.data.sedes.map((s) => (
+                <label htmlFor="gasto-sede">{gastoEnTodaLaPyme ? 'Sede (opcional)' : 'Sede'}</label>
+                <select id="gasto-sede" value={form.sedeId} required={!gastoEnTodaLaPyme} onChange={(e) => setForm({ ...form, sedeId: e.target.value })}>
+                  <option value="">{gastoEnTodaLaPyme ? 'Toda la PYME' : 'Selecciona una sede'}</option>
+                  {sedesGasto.map((s) => (
                     <option key={s.id} value={s.id}>{s.nombre}</option>
                   ))}
                 </select>

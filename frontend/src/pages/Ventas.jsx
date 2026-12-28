@@ -33,7 +33,7 @@ import { useAsync } from '../hooks/useAsync';
 import { Spinner, ErrorBox, PageHeader, Button, EmptyState, money, date } from '../components/ui';
 import { IconCamera, IconPlus, IconMinus, IconClose, IconChevronRight, IconCheck } from '../components/Icons';
 import BarcodeScannerModal from '../components/BarcodeScannerModal';
-import { puede } from '../constants/permisos';
+import { puede, puedeEnSede } from '../constants/permisos';
 import { usePymeFilter } from '../context/PymeFilterContext';
 import {
   UNIDADES_GRANEL,
@@ -126,7 +126,6 @@ export default function Ventas() {
   const pymesConVenta = (pymes.data?.pymes || []).filter((p) => puede(p.miRoles, 'crearVentas'));
   const pymeFiltrada = pymes.data?.pymes?.find((p) => String(p.id) === String(filtroPymeId));
   const puedeVender = !!filtroPymeId && puede(pymeFiltrada?.miRoles, 'crearVentas');
-  const puedeGestionarProductos = !!filtroPymeId && puede(pymeFiltrada?.miRoles, 'gestionarProductos');
   const sedes = useAsync(
     () => (filtroPymeId ? pymesApi.sedes.list(filtroPymeId) : Promise.resolve({ sedes: [] })),
     [filtroPymeId]
@@ -135,6 +134,12 @@ export default function Ventas() {
     () => productosApi.list({ ...(filtroPymeId ? { pymeId: filtroPymeId } : {}), ...(filtroSedeId ? { sedeId: filtroSedeId } : {}) }),
     [filtroPymeId, filtroSedeId]
   );
+  // El listado trae las sedes de todos sus roles: solo se venden los productos de
+  // las sedes donde vende, y solo se les cambia el código donde los gestiona.
+  const productosVenta = (productos.data?.productos || [])
+    .filter((p) => puedeEnSede(pymeFiltrada, p.sedeId, 'crearVentas'));
+  const productosAsignables = productosVenta
+    .filter((p) => puedeEnSede(pymeFiltrada, p.sedeId, 'gestionarProductos'));
   const facturas = useAsync(
     () => {
       const desde = new Date();
@@ -279,6 +284,11 @@ export default function Ventas() {
       setCodigoSinAsignar(codigo);
       return;
     }
+    if (!productosVenta.includes(producto)) {
+      setScanError(`"${producto.nombre}" es de una sede donde tu rol no puede vender.`);
+      setCodigoSinAsignar(null);
+      return;
+    }
 
     setScanError(null);
     setCodigoSinAsignar(null);
@@ -296,7 +306,7 @@ export default function Ventas() {
 
   const handleAsignarCodigo = async () => {
     if (!codigoSinAsignar || !productoParaAsignar) return;
-    const producto = productos.data?.productos?.find((p) => String(p.id) === productoParaAsignar);
+    const producto = productosAsignables.find((p) => String(p.id) === productoParaAsignar);
     if (!producto) return;
 
     if (typeof producto.costo !== 'number' || typeof producto.precioVenta !== 'number') {
@@ -378,10 +388,10 @@ export default function Ventas() {
   const handleFormChange = (e) => {
     const { name, value } = e.target;
     if (name === 'productoId') {
-      const prod = productos.data?.productos?.find((p) => String(p.id) === value);
+      const prod = productosVenta.find((p) => String(p.id) === value);
       setForm({ ...form, productoId: value, presentacion: 'UNIDAD', precioUnitario: precioSugeridoPara(prod, 'UNIDAD') || '' });
     } else if (name === 'presentacion') {
-      const prod = productos.data?.productos?.find((p) => String(p.id) === form.productoId);
+      const prod = productosVenta.find((p) => String(p.id) === form.productoId);
       setForm({ ...form, presentacion: value, precioUnitario: precioSugeridoPara(prod, value) || '' });
     } else {
       setForm({ ...form, [name]: name === 'cantidad' ? Number(value) : value });
@@ -390,7 +400,7 @@ export default function Ventas() {
 
   const handleAgregarManual = (e) => {
     e.preventDefault();
-    const producto = productos.data?.productos?.find((p) => String(p.id) === form.productoId);
+    const producto = productosVenta.find((p) => String(p.id) === form.productoId);
     if (!producto) return;
 
     if (esProductoGranel(producto)) {
@@ -466,7 +476,7 @@ export default function Ventas() {
     }
   };
 
-  const productoSeleccionado = productos.data?.productos?.find((p) => String(p.id) === form.productoId);
+  const productoSeleccionado = productosVenta.find((p) => String(p.id) === form.productoId);
   const manualEsGranel = esProductoGranel(productoSeleccionado);
   const factorCajaSeleccionado = productoSeleccionado ? factorCajaDe(productoSeleccionado) : null;
   const manualEsCaja = form.presentacion === 'CAJA' && !!factorCajaSeleccionado;
@@ -620,7 +630,7 @@ export default function Ventas() {
               </div>
               {scanError && <div className="alert alert-error" style={{ marginTop: 8 }}>{scanError}</div>}
 
-              {codigoSinAsignar && puedeGestionarProductos && (
+              {codigoSinAsignar && productosAsignables.length > 0 && (
                 <div className="venta-asignar-codigo">
                   <label htmlFor="productoParaAsignar">Asignar {codigoSinAsignar} a un producto existente</label>
                   <div className="venta-scan-row">
@@ -630,7 +640,7 @@ export default function Ventas() {
                       onChange={(e) => setProductoParaAsignar(e.target.value)}
                     >
                       <option value="">Selecciona un producto</option>
-                      {productos.data?.productos?.map((p) => (
+                      {productosAsignables.map((p) => (
                         <option key={p.id} value={p.id}>{p.nombre}{p.codigo ? ` (código actual: ${p.codigo})` : ''}</option>
                       ))}
                     </select>
@@ -663,7 +673,7 @@ export default function Ventas() {
                   <label htmlFor="productoId">Producto</label>
                   <select id="productoId" name="productoId" value={form.productoId} onChange={handleFormChange}>
                     <option value="">Selecciona un producto</option>
-                    {productos.data?.productos?.map((p) => (
+                    {productosVenta.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.nombre} ({esProductoGranel(p)
                           ? formatDesdeBase(p.inventario?.stockActual ?? 0, p.unidadVenta)
