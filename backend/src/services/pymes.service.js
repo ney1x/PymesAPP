@@ -29,9 +29,16 @@ const canAccess = async (pyme, user) => {
   return !!membresia;
 };
 
-// miRoles adjuntado por pyme: le dice al frontend qué controles puede
-// mostrar (gestión de equipo/sedes, botones por capacidad) sin tener que
-// adivinar por otra vía. Un miembro puede tener más de un rol a la vez.
+// Lo que la app necesita para decidir qué mostrar. `misAccesos`: los roles en cada
+// sede (null = toda la PYME), para los botones de un registro. `miRoles`: todos
+// ellos juntos, para los menús. Una persona puede tener varias membresías.
+const conAccesos = (pyme, misAccesos) => ({
+  ...pyme,
+  miRoles: [...new Set(misAccesos.flatMap((a) => a.roles))],
+  misAccesos,
+});
+const ACCESO_TOTAL = [{ sedeId: null, roles: ['OWNER'] }];
+
 const list = async (user, { search } = {}) => {
   const pymes = await prisma.pyme.findMany({
     where: {
@@ -45,21 +52,18 @@ const list = async (user, { search } = {}) => {
   });
 
   if (user.rol === 'ADMIN') {
-    return pymes.map((p) => ({ ...p, miRoles: ['OWNER'] }));
+    return pymes.map((p) => conAccesos(p, ACCESO_TOTAL));
   }
 
   const membresias = await prisma.pyme_membresia.findMany({
     where: { userId: user.id, pymeId: { in: pymes.map((p) => p.id) }, activo: true, estado: 'ACEPTADA' },
     include: { rolesExtra: true },
   });
-  const rolesPorPyme = new Map(
-    membresias.map((m) => [m.pymeId, [m.rol, ...m.rolesExtra.map((r) => r.rol)]])
-  );
+  const accesosEn = (pymeId) => membresias
+    .filter((m) => m.pymeId === pymeId)
+    .map((m) => ({ sedeId: m.sedeId ?? null, roles: [m.rol, ...m.rolesExtra.map((r) => r.rol)] }));
 
-  return pymes.map((p) => ({
-    ...p,
-    miRoles: p.userId === user.id ? ['OWNER'] : rolesPorPyme.get(p.id) || [],
-  }));
+  return pymes.map((p) => conAccesos(p, p.userId === user.id ? ACCESO_TOTAL : accesosEn(p.id)));
 };
 
 const getById = async (id, user) => {

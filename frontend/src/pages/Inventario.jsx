@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { inventarioApi, productosApi, pymesApi } from '../api';
 import { useAsync } from '../hooks/useAsync';
@@ -7,7 +7,7 @@ import { IconPlus, IconMinus, IconEdit, IconTrash, IconSearch, IconCheck, IconAl
 import { categoriasComunesPorTipo } from '../constants/categorias';
 import ImportarProductosModal from '../components/ImportarProductosModal';
 import BarcodeScannerModal from '../components/BarcodeScannerModal';
-import { puede, puedeEnAlguna } from '../constants/permisos';
+import { puede, puedeEnAlguna, puedeEnSede } from '../constants/permisos';
 import { usePymeFilter } from '../context/PymeFilterContext';
 import { UNIDADES_PESO, UNIDADES_VOLUMEN, ETIQUETA_UNIDAD, formatDesdeBase, factorBase, aBase } from '../constants/unidades';
 import { BotonGenerarCodigo, ImprimirEtiqueta } from '../components/CodigoBarras';
@@ -81,11 +81,14 @@ export default function Inventario() {
     [inventarios]
   );
   const tienePymes = (pymes.data?.pymes?.length ?? 0) > 0;
-  const rolPorPyme = useMemo(
-    () => new Map((pymes.data?.pymes || []).map((p) => [p.id, p.miRoles])),
+  const puedeEnProducto = useCallback(
+    ({ pymeId, sedeId }, capacidad) =>
+      puedeEnSede(pymes.data?.pymes?.find((p) => p.id === pymeId), sedeId, capacidad),
     [pymes.data]
   );
-  const puedeGestionarProductos = puedeEnAlguna(pymes.data?.pymes, 'gestionarProductos');
+  const puedeGestionarProductos = filtroPymeId
+    ? puede(pymes.data?.pymes?.find((p) => String(p.id) === String(filtroPymeId))?.miRoles, 'gestionarProductos')
+    : puedeEnAlguna(pymes.data?.pymes, 'gestionarProductos');
 
   const categoriasDisponibles = useMemo(() => {
     const pymeId = form.pymeId ? Number(form.pymeId) : null;
@@ -155,7 +158,7 @@ export default function Inventario() {
       } else if (e.key === 'Enter' && focusedRowIndex >= 0 && paginated[focusedRowIndex]) {
         e.preventDefault();
         const fila = paginated[focusedRowIndex];
-        if (puede(rolPorPyme.get(fila.producto.pymeId), 'gestionarProductos')) {
+        if (puedeEnProducto(fila.producto, 'gestionarProductos')) {
           openEdit(fila);
         }
       }
@@ -163,7 +166,7 @@ export default function Inventario() {
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [paginated, rolPorPyme, focusedRowIndex, modalOpen]);
+  }, [paginated, puedeEnProducto, focusedRowIndex, modalOpen]);
 
   const openCreate = () => {
     setEditing(null);
@@ -435,8 +438,7 @@ export default function Inventario() {
                   const techoStock = inv.stockMaximo || Math.max(inv.stockActual, inv.stockMinimo * 2, 1);
                   const stockPct = Math.max(0, Math.min(100, (inv.stockActual / techoStock) * 100));
                   const stockTone = alerta ? 'danger' : enAlerta ? 'warning' : 'ok';
-                  const rol = rolPorPyme.get(inv.producto.pymeId);
-                  const puedeGestionarFila = puede(rol, 'gestionarProductos');
+                  const puedeGestionarFila = puedeEnProducto(inv.producto, 'gestionarProductos');
                   const upc = Number(inv.producto.unidadesPorCaja) >= 2 ? Number(inv.producto.unidadesPorCaja) : null;
                   const granel = inv.producto.granel && inv.producto.unidadVenta;
                   const fmtStock = (v) => (granel ? formatDesdeBase(v, inv.producto.unidadVenta) : v);
@@ -477,7 +479,7 @@ export default function Inventario() {
                         <td>
                           {puedeGestionarFila && (
                             <div className="row-actions">
-                              {puede(rol, 'modificarInventario') && (
+                              {puedeEnProducto(inv.producto, 'modificarInventario') && (
                                 <IconButton variant="outline" label={`Registrar merma o ajuste de ${inv.producto.nombre}`} tooltip="Merma o ajuste" onClick={() => setAjustando(inv)}>
                                   <IconMinus size={14} aria-hidden="true" />
                                 </IconButton>
@@ -508,8 +510,7 @@ export default function Inventario() {
               const techoStock = inv.stockMaximo || Math.max(inv.stockActual, inv.stockMinimo * 2, 1);
               const stockPct = Math.max(0, Math.min(100, (inv.stockActual / techoStock) * 100));
               const stockTone = alerta ? 'danger' : enAlerta ? 'warning' : 'ok';
-              const rol = rolPorPyme.get(inv.producto.pymeId);
-              const puedeGestionarFila = puede(rol, 'gestionarProductos');
+              const puedeGestionarFila = puedeEnProducto(inv.producto, 'gestionarProductos');
               const upc = Number(inv.producto.unidadesPorCaja) >= 2 ? Number(inv.producto.unidadesPorCaja) : null;
               const granel = inv.producto.granel && inv.producto.unidadVenta;
               const fmtStock = (v) => (granel ? formatDesdeBase(v, inv.producto.unidadVenta) : v);
@@ -522,7 +523,7 @@ export default function Inventario() {
                     </div>
                     {puedeGestionarFila && (
                       <div className="row-actions">
-                        {puede(rol, 'modificarInventario') && (
+                        {puedeEnProducto(inv.producto, 'modificarInventario') && (
                           <IconButton variant="outline" label={`Registrar merma o ajuste de ${inv.producto.nombre}`} tooltip="Merma o ajuste" onClick={() => setAjustando(inv)}>
                             <IconMinus size={14} aria-hidden="true" />
                           </IconButton>
