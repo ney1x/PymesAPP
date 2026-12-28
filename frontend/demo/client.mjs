@@ -17,7 +17,7 @@ async function call(method, url, data, config = {}) {
       localStorage.removeItem('user');
       if (!window.location.hash.startsWith('#/login')) window.location.hash = '#/login';
     }
-    throw new Error(body?.message || 'Error en el modo demo');
+    throw Object.assign(new Error(body?.message || 'Error en el modo demo'), { status });
   }
   return body;
 }

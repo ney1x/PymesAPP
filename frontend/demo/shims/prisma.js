@@ -734,9 +734,19 @@ const delegate = (model) => ({
 
 const api = Object.fromEntries(Object.keys(MODELS).map((m) => [m, delegate(m)]));
 
+// Si la función falla, todo vuelve a como estaba, igual que en MySQL. Basta una
+// copia de cada fila: las escrituras cambian campos, nunca los valores por dentro.
 api.$transaction = async (arg) => {
-  if (typeof arg === 'function') return arg(api);
-  return Promise.all(arg);
+  if (typeof arg !== 'function') return Promise.all(arg);
+  ensure();
+  const antes = Object.fromEntries(Object.entries(db).map(([m, filas]) => [m, filas.map((r) => ({ ...r }))]));
+  try {
+    return await arg(api);
+  } catch (err) {
+    db = antes;
+    scheduleSave();
+    throw err;
+  }
 };
 api.$connect = async () => {};
 api.$disconnect = async () => {};

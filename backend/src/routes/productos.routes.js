@@ -21,6 +21,7 @@ const productoValidations = validate([
   body('stockSeguridad').optional().isInt({ min: 0 }).withMessage('Stock de seguridad inválido'),
   body('estado').optional().isIn(['ACTIVO', 'INACTIVO']).withMessage('Estado inválido'),
   body('inventario').optional().isObject().withMessage('inventario debe ser un objeto'),
+  body('inventario.stockAnterior').optional().isInt().withMessage('Stock anterior inválido'),
   body('granel').optional().isBoolean().withMessage('granel debe ser true o false'),
   body('unidadVenta')
     .optional({ nullable: true, checkFalsy: true })

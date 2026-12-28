@@ -2,6 +2,7 @@ const prisma = require('../lib/prisma');
 const ApiError = require('../utils/ApiError');
 const iaSync = require('../lib/iaSync');
 const { registrarStock } = require('../lib/stockDiario.util');
+const { guardarSiNoCambio } = require('./inventario.service');
 const {
   accesoCondiciones, accesoWhere, cumpleAcceso, tieneAcceso,
   exigirCapacidadEnSede, exigirSedeDestino, resolverSedeDestino,
@@ -302,26 +303,30 @@ const update = async (id, user, data) => {
     );
   }
 
-  const updated = await prisma.producto.update({
-    where: { id: producto.id },
-    data: { ...productoData, ...(cambiaDestino ? { pymeId, sedeId } : {}) },
-  });
-
-  if (inventario) {
-    await prisma.inventario.upsert({
-      where: { productoId: producto.id },
-      update: inventario,
-      create: {
-        productoId: producto.id,
-        sedeId,
-        stockActual: inventario.stockActual ?? 0,
-        stockMinimo: inventario.stockMinimo ?? 5,
-        stockMaximo: inventario.stockMaximo ?? null,
-        ubicacion: inventario.ubicacion ?? null,
-      },
+  const stockAnterior = data.inventario?.stockAnterior;
+  const updated = await prisma.$transaction(async (tx) => {
+    if (inventario?.stockActual !== undefined && stockAnterior !== undefined) {
+      await guardarSiNoCambio(tx, producto.id, inventario, stockAnterior);
+    } else if (inventario) {
+      await tx.inventario.upsert({
+        where: { productoId: producto.id },
+        update: inventario,
+        create: {
+          productoId: producto.id,
+          sedeId,
+          stockActual: inventario.stockActual ?? 0,
+          stockMinimo: inventario.stockMinimo ?? 5,
+          stockMaximo: inventario.stockMaximo ?? null,
+          ubicacion: inventario.ubicacion ?? null,
+        },
+      });
+    }
+    return tx.producto.update({
+      where: { id: producto.id },
+      data: { ...productoData, ...(cambiaDestino ? { pymeId, sedeId } : {}) },
     });
-    await registrarStock(prisma, [producto.id]);
-  }
+  });
+  if (inventario) await registrarStock(prisma, [producto.id]);
 
   return { ...updated, margen: updated.precioVenta - updated.costo };
 };

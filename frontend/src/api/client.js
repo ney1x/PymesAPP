@@ -19,7 +19,7 @@ client.interceptors.response.use(
       }
     }
     const message = error.response?.data?.message || 'Error de conexión con el servidor';
-    return Promise.reject(new Error(message));
+    return Promise.reject(Object.assign(new Error(message), { status: error.response?.status }));
   }
 );
 

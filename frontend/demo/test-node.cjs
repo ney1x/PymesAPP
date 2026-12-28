@@ -65,6 +65,13 @@ const call = async (method, url, data, params) => {
   await call('POST', '/facturas', { pymeId, lineas: [{ productoId: 19, cantidad: 999 }] });
   await call('POST', '/predicciones/generar', null, { pymeId });
 
+  // Un guardado que falla no deja nada a medias (código repetido, con stock nuevo).
+  const stockDe = async (id) => (await call('GET', '/inventario', null, { pymeId })).inventarios.find((i) => i.productoId === id).stockActual;
+  const previo = await stockDe(1);
+  const repetido = (await call('GET', '/productos/2')).producto.codigo;
+  const fallido = await call('PUT', '/productos/1', { pymeId, codigo: repetido, inventario: { stockActual: previo + 7, stockAnterior: previo } });
+  if (fallido.ok || (await stockDe(1)) !== previo) throw new Error('La transacción fallida dejó cambios');
+
   // Panel de Rendimiento: piloto, ajuste de merma, venta y reporte con datos crudos.
   await call('POST', '/rendimiento/piloto', { pymeId });
   await call('POST', '/inventario/ajustes', { productoId: 1, motivo: 'VENCIDO', cantidad: 2, nota: 'prueba' });
