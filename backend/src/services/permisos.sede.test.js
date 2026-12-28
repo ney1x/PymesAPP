@@ -7,6 +7,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const prisma = require('../lib/prisma');
 const mlClient = require('../lib/mlClient');
+const ventasAgregadas = require('../lib/ventasAgregadas');
+Object.assign(ventasAgregadas, require('../lib/ventasAgregadas.memoria')(prisma)); // sin SQL
 const chatService = require('./chat.service');
 const ventasService = require('./ventas.service');
 const facturasService = require('./facturas.service');

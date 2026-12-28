@@ -2,6 +2,7 @@ const prisma = require('../lib/prisma');
 const { alcanceConCapacidad, tieneCapacidadEnAlgunaSede } = require('./acceso.util');
 const { capacidadEnTodas } = require('./permisos');
 const ventasService = require('./ventas.service');
+const ventasAgregadas = require('../lib/ventasAgregadas');
 
 const sum = (arr) => arr.reduce((acc, v) => acc + v, 0);
 
@@ -21,15 +22,13 @@ const get = async (user, { pymeId, sedeId } = {}) => {
     ? await tieneCapacidadEnAlgunaSede(user, pymeId, 'verReportesFinancieros')
     : await capacidadEnTodas(user, 'verReportesFinancieros');
 
-  const [productos, ventas, inventarios, predicciones, comparativaSedes] = await Promise.all([
+  const [productos, porHora, porProducto, inventarios, predicciones, comparativaSedes] = await Promise.all([
     prisma.producto.findMany({
       where: whereVentaInventario,
       select: { id: true, nombre: true, granel: true, unidadVenta: true },
     }),
-    prisma.venta.findMany({
-      where: whereVentaInventario,
-      select: { total: true, cantidad: true, factorPresentacion: true, presentacion: true, precioUnitario: true, costoUnitario: true, fecha: true, productoId: true },
-    }),
+    ventasAgregadas.porHora(whereVentaInventario),
+    ventasAgregadas.porProducto(whereVentaInventario),
     prisma.inventario.findMany({
       where: { producto: whereVentaInventario },
       include: { producto: { select: { id: true, nombre: true, codigo: true, precioVenta: true, granel: true, unidadVenta: true } } },
@@ -43,27 +42,13 @@ const get = async (user, { pymeId, sedeId } = {}) => {
     pymeId && verReportes ? ventasService.comparativaSedes(user, { pymeId }) : Promise.resolve([]),
   ]);
 
-  const unidadesBase = (v) => v.cantidad * (v.factorPresentacion ?? 1);
-  const ingresos = sum(ventas.map((v) => v.total));
-  const margenBruto = sum(ventas.map((v) => (v.precioUnitario - v.costoUnitario) * v.cantidad));
+  const ingresos = sum(porHora.map((h) => h.ingresos));
+  const margenBruto = sum(porHora.map((h) => h.margen));
   // Las ventas a granel están en g/ml — no se pueden sumar a un conteo de
   // unidades. El KPI "unidades vendidas" cuenta solo lo que se vende por pieza.
-  const unidadesVendidas = sum(ventas.filter((v) => v.presentacion !== 'GRANEL').map(unidadesBase));
+  const unidadesVendidas = sum(porHora.map((h) => h.piezas));
 
   const hoy = new Date();
-  const hace7Dias = new Date(hoy.getTime() - 7 * 24 * 60 * 60 * 1000);
-
-  const ventasUltimos7Dias = ventas.filter((v) => v.fecha >= hace7Dias);
-  const ventasPorDia = Array.from({ length: 7 }, (_, i) => {
-    const dia = new Date(hoy.getTime() - (6 - i) * 24 * 60 * 60 * 1000);
-    const key = dia.toISOString().slice(0, 10);
-    const delDia = ventasUltimos7Dias.filter((v) => v.fecha.toISOString().slice(0, 10) === key);
-    return {
-      fecha: key,
-      ventas: delDia.length,
-      ingresos: sum(delDia.map((v) => v.total)),
-    };
-  });
 
   // Series para el selector de rango de la gráfica de ventas del dashboard
   // (Semana / Mes / Trimestre / Año). Se calculan las cuatro y viajan en la
@@ -81,11 +66,11 @@ const get = async (user, { pymeId, sedeId } = {}) => {
   };
   const acumular = (claveFn) => {
     const m = new Map();
-    for (const v of ventas) {
-      const k = claveFn(v.fecha);
+    for (const h of porHora) {
+      const k = claveFn(h.hora);
       const cur = m.get(k) || { ingresos: 0, ventas: 0 };
-      cur.ingresos += v.total;
-      cur.ventas += 1;
+      cur.ingresos += h.ingresos;
+      cur.ventas += h.ventas;
       m.set(k, cur);
     }
     return m;
@@ -96,6 +81,10 @@ const get = async (user, { pymeId, sedeId } = {}) => {
   };
 
   const porDiaMap = acumular(claveDiaUTC);
+  const ventasPorDia = Array.from({ length: 7 }, (_, i) => {
+    const fecha = claveDiaUTC(new Date(hoy.getTime() - (6 - i) * DIA_MS));
+    return { fecha, ventas: 0, ingresos: 0, ...porDiaMap.get(fecha) };
+  });
   const porSemanaMap = acumular((f) => claveDiaUTC(lunesUTC(f)));
   const porMesMap = acumular(claveMesUTC);
 
@@ -122,12 +111,9 @@ const get = async (user, { pymeId, sedeId } = {}) => {
     anio: serieMensual(12),
   };
 
-  const ventasPorProducto = {};
-  for (const v of ventas) {
-    ventasPorProducto[v.productoId] = ventasPorProducto[v.productoId] || { ingresos: 0, unidades: 0 };
-    ventasPorProducto[v.productoId].ingresos += v.total;
-    ventasPorProducto[v.productoId].unidades += unidadesBase(v);
-  }
+  const ventasPorProducto = Object.fromEntries(
+    porProducto.map((v) => [v.productoId, { ingresos: v.ingresos, unidades: v.unidades }])
+  );
 
   const topProductos = productos
     .map((p) => ({

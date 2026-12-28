@@ -2,6 +2,7 @@ const prisma = require('../lib/prisma');
 const { alcanceConCapacidad } = require('./acceso.util');
 const { pymeIdsConCapacidad } = require('./permisos');
 const gastosService = require('./gastos.service');
+const ventasAgregadas = require('../lib/ventasAgregadas');
 const { agruparPorPeriodo, DIA_MS } = require('../lib/series.util');
 const { resolverRango } = require('../lib/periodo.util');
 
@@ -17,14 +18,6 @@ const variacion = (actual, anterior) => {
   const v = ((actual - anterior) / Math.abs(anterior)) * 100;
   return Math.abs(v) > 300 ? null : Number(v.toFixed(1));
 };
-
-// Unidades base reales de una línea de venta (1 caja de 40 = 40).
-const unidadesBase = (v) => v.cantidad * (v.factorPresentacion ?? 1);
-// Costo de mercadería vendida de una línea: costo de la presentación por
-// cantidad de tickets (costoUnitario ya es "por caja" cuando la venta fue
-// por caja), coherente con ventas.service.rankingRentabilidad.
-const cogsLinea = (v) => v.costoUnitario * v.cantidad;
-const margenLinea = (v) => (v.precioUnitario - v.costoUnitario) * v.cantidad;
 
 const vacio = (periodo) => ({
   periodo,
@@ -62,15 +55,14 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
 
   const whereVenta = await alcanceConCapacidad(user, 'verReportesFinancieros', { pymeId, sedeId });
 
-  const [ventas, gastos, gastosPrev, inventarios, predicciones, sedes] = await Promise.all([
-    prisma.venta.findMany({
-      where: { ...whereVenta, fecha: { gte: prevDesde, lte: hastaD } },
-      select: {
-        total: true, cantidad: true, factorPresentacion: true, precioUnitario: true,
-        costoUnitario: true, fecha: true, facturaId: true, sedeId: true, presentacion: true,
-        producto: { select: { id: true, nombre: true, categoria: true } },
-      },
-    }),
+  const actual = { desde: desdeD, hasta: hastaD };
+  const [
+    ventasP, ventasPrev, ventasPorProducto, facturasP, gastos, gastosPrev, inventarios, predicciones, sedes,
+  ] = await Promise.all([
+    ventasAgregadas.porHora(whereVenta, actual),
+    ventasAgregadas.porHora(whereVenta, { desde: prevDesde, hasta: prevHasta }),
+    ventasAgregadas.porProducto(whereVenta, actual),
+    ventasAgregadas.contarFacturas(whereVenta, actual),
     gastosService.list(user, { pymeId, sedeId, desde: desdeD.toISOString(), hasta: hastaD.toISOString() }),
     gastosService.list(user, { pymeId, sedeId, desde: prevDesde.toISOString(), hasta: prevHasta.toISOString() }),
     prisma.inventario.findMany({
@@ -86,18 +78,13 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
     pymeId ? prisma.sede.findMany({ where: { pymeId: Number(pymeId) }, select: { id: true, nombre: true } }) : Promise.resolve([]),
   ]);
 
-  const enRango = (v) => new Date(v.fecha) >= desdeD;
-  const ventasP = ventas.filter(enRango);
-  const ventasPrev = ventas.filter((v) => !enRango(v));
-
   // --- Resumen del período ---
-  const ingresos = sum(ventasP.map((v) => v.total));
-  const costoVentas = sum(ventasP.map(cogsLinea));
+  const ingresos = sum(ventasP.map((v) => v.ingresos));
+  const costoVentas = sum(ventasP.map((v) => v.costo));
   const utilidadBruta = ingresos - costoVentas;
   const gastosTotal = sum(gastos.map((g) => g.monto));
   const utilidadNeta = utilidadBruta - gastosTotal;
-  const facturaIds = new Set(ventasP.map((v) => v.facturaId).filter(Boolean));
-  const numFacturas = facturaIds.size || ventasP.length;
+  const numFacturas = facturasP || sum(ventasP.map((v) => v.ventas));
 
   const resumen = {
     ingresos: Math.round(ingresos),
@@ -109,12 +96,12 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
     margenNetoPct: pct(utilidadNeta, ingresos),
     numFacturas,
     ticketPromedio: numFacturas ? Math.round(ingresos / numFacturas) : 0,
-    unidadesVendidas: sum(ventasP.filter((v) => v.presentacion !== 'GRANEL').map(unidadesBase)),
+    unidadesVendidas: sum(ventasP.map((v) => v.piezas)),
   };
 
   // --- Comparativa con el período anterior ---
-  const ingresosPrev = sum(ventasPrev.map((v) => v.total));
-  const utilBrutaPrev = ingresosPrev - sum(ventasPrev.map(cogsLinea));
+  const ingresosPrev = sum(ventasPrev.map((v) => v.ingresos));
+  const utilBrutaPrev = ingresosPrev - sum(ventasPrev.map((v) => v.costo));
   const gastosPrevTotal = sum(gastosPrev.map((g) => g.monto));
   const utilNetaPrev = utilBrutaPrev - gastosPrevTotal;
   const comparativa = {
@@ -125,7 +112,7 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
 
   // --- Serie temporal ingreso vs. egreso ---
   const registrosSerie = [
-    ...ventasP.map((v) => ({ fecha: v.fecha, ingresos: v.total, costoVentas: cogsLinea(v), gastos: 0 })),
+    ...ventasP.map((v) => ({ fecha: v.hora, ingresos: v.ingresos, costoVentas: v.costo, gastos: 0 })),
     ...gastos.map((g) => ({ fecha: g.fecha, ingresos: 0, costoVentas: 0, gastos: g.monto })),
   ];
   const { granularidad, buckets } = agruparPorPeriodo(
@@ -159,20 +146,13 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
   }));
 
   // --- Rentabilidad por producto y categoría (sobre ventas del período) ---
-  const prodMap = new Map();
   const catMap = new Map();
-  for (const v of ventasP) {
-    const p = prodMap.get(v.producto.id) || { id: v.producto.id, nombre: v.producto.nombre, ingresos: 0, costo: 0, unidades: 0 };
-    p.ingresos += v.total;
-    p.costo += cogsLinea(v);
-    p.unidades += unidadesBase(v);
-    prodMap.set(v.producto.id, p);
-
-    const catNombre = v.producto.categoria || 'Sin categoría';
+  for (const v of ventasPorProducto) {
+    const catNombre = v.categoria || 'Sin categoría';
     const c = catMap.get(catNombre) || { categoria: catNombre, ingresos: 0, costo: 0, unidades: 0 };
-    c.ingresos += v.total;
-    c.costo += cogsLinea(v);
-    c.unidades += unidadesBase(v);
+    c.ingresos += v.ingresos;
+    c.costo += v.costo;
+    c.unidades += v.unidades;
     catMap.set(catNombre, c);
   }
   const conMargen = (o) => ({
@@ -182,7 +162,9 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
     margen: Math.round(o.ingresos - o.costo),
     margenPct: pct(o.ingresos - o.costo, o.ingresos),
   });
-  const rentabilidadProductos = Array.from(prodMap.values()).map(conMargen).sort((a, b) => b.margen - a.margen);
+  const rentabilidadProductos = ventasPorProducto
+    .map(({ productoId, nombre, ingresos: ing, costo, unidades }) => conMargen({ id: productoId, nombre, ingresos: ing, costo, unidades }))
+    .sort((a, b) => b.margen - a.margen);
   const rentabilidadCategorias = Array.from(catMap.values()).map(conMargen).sort((a, b) => b.margen - a.margen);
 
   // --- Capital inmovilizado en inventario (a costo) ---
@@ -210,8 +192,8 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
     for (const v of ventasP) {
       const key = v.sedeId ?? 0;
       const e = bySede.get(key) || { sedeId: v.sedeId, ingresos: 0, costo: 0 };
-      e.ingresos += v.total;
-      e.costo += cogsLinea(v);
+      e.ingresos += v.ingresos;
+      e.costo += v.costo;
       bySede.set(key, e);
     }
     const nombrePorSede = new Map(sedes.map((s) => [s.id, s.nombre]));

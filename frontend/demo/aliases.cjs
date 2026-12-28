@@ -21,6 +21,7 @@ const PAQUETES = {
 // Archivos del backend por ruta (relativa a backend/src)
 const ARCHIVOS = {
   'lib/prisma.js': 'prisma.js',
+  'lib/ventasAgregadas.js': 'ventasAgregadas.js',
   'lib/mlClient.js': 'mlClient.js',
   'lib/llm/index.js': 'llm.js',
   'lib/iaSync.js': 'iaSync.js',
