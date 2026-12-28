@@ -114,11 +114,12 @@ const remove = async (id, user) => {
   const productoIds = productos.map((p) => p.id);
 
   await prisma.$transaction([
+    // Primero el inventario, igual que una venta: en otro orden se bloquean entre sí.
+    prisma.inventario.deleteMany({ where: { productoId: { in: productoIds } } }),
     prisma.venta.deleteMany({ where: { pymeId: pyme.id } }),
     prisma.factura.deleteMany({ where: { pymeId: pyme.id } }),
     prisma.gasto.deleteMany({ where: { pymeId: pyme.id } }),
     prisma.prediccion.deleteMany({ where: { productoId: { in: productoIds } } }),
-    prisma.inventario.deleteMany({ where: { productoId: { in: productoIds } } }),
     prisma.producto.deleteMany({ where: { pymeId: pyme.id } }),
     prisma.pyme.delete({ where: { id: pyme.id } }),
   ]);

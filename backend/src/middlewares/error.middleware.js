@@ -6,7 +6,9 @@ const notFound = (req, _res, next) => {
 
 const errorHandler = (err, _req, res, _next) => {
   let statusCode = err.statusCode || 500;
-  let message = err.message || 'Error interno del servidor';
+  // Un error que no lanzó la app (base de datos, código) puede traer detalles
+  // internos: van al log de abajo, no a la pantalla.
+  let message = err.statusCode && err.message ? err.message : 'Error interno del servidor';
   let details = err.details || null;
 
   if (err.code === 'P2002') {

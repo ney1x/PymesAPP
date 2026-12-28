@@ -103,7 +103,11 @@ for (const modelo of ['producto', 'inventario', 'gasto', 'factura', 'venta', 'aj
     create: async ({ data }) => crear(data),
     createMany: async ({ data }) => { data.forEach(crear); return { count: data.length }; },
     update: async ({ where, data }) => structuredClone(aplicar(buscar(where)[0], data)),
-    updateMany: async ({ where, data }) => { buscar(where).forEach((f) => aplicar(f, data)); },
+    updateMany: async ({ where, data }) => {
+      const filas = buscar(where);
+      filas.forEach((f) => aplicar(f, data));
+      return { count: filas.length };
+    },
     upsert: async ({ where, update, create }) => {
       const fila = modelo === 'stock_diario' ? null : buscar(where)[0];
       return fila ? structuredClone(aplicar(fila, update)) : crear(create);
