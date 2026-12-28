@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { contabilidadApi, gastosApi, pymesApi } from '../api';
 import { useAsync } from '../hooks/useAsync';
+import { useEsMovil } from '../hooks/useEsMovil';
 import { usePymeFilter } from '../context/PymeFilterContext';
 import { puede, puedeEnSede } from '../constants/permisos';
 import {
@@ -35,6 +36,17 @@ const CAT_LABEL = {
 };
 const catLabel = (c) => CAT_LABEL[c] || c;
 
+// En un teléfono, un mes por día son ~60 barras de 1 px: se suman de a 7 días.
+const DIAS_POR_BARRA = 7;
+const porSemana = (dias) => {
+  const semanas = [];
+  dias.forEach((d, i) => {
+    if (i % DIAS_POR_BARRA === 0) semanas.push({ ...d });
+    else for (const campo of ['ingresos', 'egresos', 'utilidadNeta']) semanas.at(-1)[campo] += d[campo];
+  });
+  return semanas;
+};
+
 const CHART_TOOLTIP = {
   borderRadius: 10, border: '1px solid #D9E2EC',
   boxShadow: '0 4px 12px rgba(16,42,67,0.08)', fontSize: 12,
@@ -67,6 +79,7 @@ export default function Contabilidad() {
   const [actionError, setActionError] = useState(null);
   const [toast, setToast] = useState(null);
   const [duplicando, setDuplicando] = useState(false);
+  const esMovil = useEsMovil();
 
   const pymeActual = pymes.data?.pymes?.find((p) => String(p.id) === String(filtroPymeId));
   // Con una sede filtrada cuenta el rol en esa sede, no en las demás.
@@ -204,7 +217,10 @@ export default function Contabilidad() {
     return <span className={`conta-var ${cls}`}>{v > 0 ? '▲' : v < 0 ? '▼' : '='} {Math.abs(v)}%</span>;
   };
 
-  const serieChart = (serie?.buckets || []).map((b) => ({
+  const buckets = serie?.buckets || [];
+  const agrupar = esMovil && serie?.granularidad === 'dia' && buckets.length > 14;
+  const granularidad = agrupar ? 'semana' : serie?.granularidad;
+  const serieChart = (agrupar ? porSemana(buckets) : buckets).map((b) => ({
     label: b.label,
     Ingresos: b.ingresos,
     Egresos: b.egresos,
@@ -322,7 +338,7 @@ export default function Contabilidad() {
           {/* Tendencia ingreso vs. egreso */}
           <div className="card conta-chart-card">
             <div className="card-title">
-              <span>Ingresos vs. egresos <span className="dash-chart-sub">por {serie?.granularidad || 'día'}</span></span>
+              <span>Ingresos vs. egresos <span className="dash-chart-sub">por {granularidad === 'dia' ? 'día' : granularidad || 'día'}</span></span>
             </div>
             {serieChart.every((d) => !d.Ingresos && !d.Egresos) ? (
               <EmptyState title="Sin datos para graficar" message="No hay ingresos ni egresos en el rango elegido." />
@@ -330,9 +346,9 @@ export default function Contabilidad() {
               <ResponsiveContainer width="100%" height={260}>
                 <ComposedChart data={serieChart} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#D9E2EC" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#556C82' }} axisLine={{ stroke: '#D9E2EC' }} tickLine={false} tickMargin={8} minTickGap={8} />
-                  <YAxis tick={{ fontSize: 11, fill: '#556C82' }} axisLine={false} tickLine={false} width={64} tickFormatter={(v) => moneyCompact(v)} />
-                  <Tooltip formatter={(v, n) => [money(v), n]} cursor={{ fill: 'rgba(16, 42, 67, 0.05)' }} contentStyle={CHART_TOOLTIP} labelStyle={{ color: '#172B4D', fontWeight: 600 }} />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#556C82' }} axisLine={{ stroke: '#D9E2EC' }} tickLine={false} tickMargin={8} minTickGap={12} interval="equidistantPreserveStart" />
+                  <YAxis tick={{ fontSize: 11, fill: '#556C82' }} axisLine={false} tickLine={false} width={esMovil ? 48 : 64} tickFormatter={(v) => moneyCompact(v)} />
+                  <Tooltip formatter={(v, n) => [money(v), n]} labelFormatter={(l) => (granularidad === 'semana' ? `Semana del ${l}` : l)} cursor={{ fill: 'rgba(16, 42, 67, 0.05)' }} contentStyle={CHART_TOOLTIP} labelStyle={{ color: '#172B4D', fontWeight: 600 }} />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   <Bar dataKey="Ingresos" fill="#102A43" radius={[3, 3, 0, 0]} maxBarSize={26} isAnimationActive={false} />
                   <Bar dataKey="Egresos" fill="#C9A98C" radius={[3, 3, 0, 0]} maxBarSize={26} isAnimationActive={false} />
@@ -346,7 +362,7 @@ export default function Contabilidad() {
             {/* Gastos */}
             <div className="dashboard-column">
               <div className="card">
-                <div className="card-title">
+                <div className="card-title conta-gastos-title">
                   <span>Gastos por categoría</span>
                   {puedeGestionar && (
                     <div className="row-actions">
@@ -367,12 +383,12 @@ export default function Contabilidad() {
                       <BarChart data={catChart} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }} barCategoryGap="30%">
                         <CartesianGrid strokeDasharray="3 3" stroke="#D9E2EC" horizontal={false} />
                         <XAxis type="number" tick={{ fontSize: 11, fill: '#556C82' }} axisLine={{ stroke: '#D9E2EC' }} tickLine={false} tickFormatter={(v) => moneyCompact(v)} />
-                        <YAxis type="category" dataKey="name" tick={{ fontSize: 12, fill: '#172B4D' }} axisLine={false} tickLine={false} width={128} interval={0} />
+                        <YAxis type="category" dataKey="name" tick={{ fontSize: 12, fill: '#172B4D' }} axisLine={false} tickLine={false} width={esMovil ? 96 : 128} interval={0} />
                         <Tooltip formatter={(v) => money(v)} cursor={{ fill: 'rgba(16, 42, 67, 0.05)' }} contentStyle={CHART_TOOLTIP} />
                         <Bar dataKey="total" name="Gasto" fill="#C9A98C" radius={[0, 4, 4, 0]} maxBarSize={24} isAnimationActive={false} />
                       </BarChart>
                     </ResponsiveContainer>
-                    <div className="table-wrap" style={{ marginTop: 12 }}>
+                    <div className="table-wrap conta-tabla-categorias" style={{ marginTop: 12 }}>
                       <table>
                         <thead><tr><th>Categoría</th><th>Monto</th><th>% del total</th></tr></thead>
                         <tbody>

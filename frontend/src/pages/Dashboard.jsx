@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { dashboardApi, pymesApi } from '../api';
 import { useAsync } from '../hooks/useAsync';
+import { useEsMovil } from '../hooks/useEsMovil';
 import { useAuth } from '../context/AuthContext';
 import { usePymeFilter } from '../context/PymeFilterContext';
 import { Spinner, ErrorBox, PageHeader, EmptyState, money, moneyCompact } from '../components/ui';
@@ -13,13 +14,11 @@ import {
 
 // Rangos de la gráfica de ventas. `bucket` es solo para el subtítulo; el
 // backend ya manda cada serie agrupada y con sus etiquetas de eje listas.
-// `interval` adelgaza las etiquetas del eje X cuando hay muchas barras
-// (0 = mostrar todas).
 const RANGOS_VENTAS = [
-  { id: 'semana', label: 'Semana', bucket: 'por día · últimos 7 días', interval: 0 },
-  { id: 'mes', label: 'Mes', bucket: 'por día · últimos 30 días', interval: 4 },
-  { id: 'trimestre', label: 'Trimestre', bucket: 'por semana · últimas 13 semanas', interval: 1 },
-  { id: 'anio', label: 'Año', bucket: 'por mes · últimos 12 meses', interval: 0 },
+  { id: 'semana', label: 'Semana', bucket: 'por día · últimos 7 días' },
+  { id: 'mes', label: 'Mes', bucket: 'por día · últimos 30 días' },
+  { id: 'trimestre', label: 'Trimestre', bucket: 'por semana · últimas 13 semanas' },
+  { id: 'anio', label: 'Año', bucket: 'por mes · últimos 12 meses' },
 ];
 
 export default function Dashboard() {
@@ -27,6 +26,7 @@ export default function Dashboard() {
   const { pymeSeleccionada: filtroPymeId } = usePymeFilter();
   const [filtroSedeId, setFiltroSedeId] = useState('');
   const [rangoVentas, setRangoVentas] = useState('semana');
+  const esMovil = useEsMovil();
   const sedes = useAsync(
     () => (filtroPymeId ? pymesApi.sedes.list(filtroPymeId) : Promise.resolve({ sedes: [] })),
     [filtroPymeId]
@@ -191,15 +191,15 @@ export default function Dashboard() {
                   tick={{ fontSize: 11, fill: '#556C82' }}
                   axisLine={{ stroke: '#D9E2EC' }}
                   tickLine={false}
-                  interval={rangoActual.interval}
+                  interval="equidistantPreserveStart"
                   tickMargin={8}
-                  minTickGap={6}
+                  minTickGap={12}
                 />
                 <YAxis
                   tick={{ fontSize: 11, fill: '#556C82' }}
                   axisLine={false}
                   tickLine={false}
-                  width={64}
+                  width={esMovil ? 48 : 64}
                   tickFormatter={(v) => moneyCompact(v)}
                 />
                 <Tooltip

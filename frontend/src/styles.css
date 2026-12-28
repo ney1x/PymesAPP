@@ -4144,6 +4144,15 @@ tbody tr.member-row-pendiente:hover { background: var(--warning-soft); }
 .conta-chart-card { margin-bottom: var(--sp-5); }
 .conta-chart-card .recharts-text { fill: var(--muted); }
 
+/* En un teléfono el título y sus dos botones no caben en una fila. */
+@media (max-width: 640px) {
+  .conta-gastos-title { flex-direction: column; align-items: stretch; }
+  .conta-gastos-title .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .conta-gastos-title .btn { flex: 1 1 auto; justify-content: center; }
+  .conta-tabla-categorias th,
+  .conta-tabla-categorias td { padding-left: 8px; padding-right: 8px; letter-spacing: 0; }
+}
+
 /* --- Contexto (lista de datos de apoyo) --- */
 .conta-contexto { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .conta-contexto li { display: flex; flex-direction: column; gap: 2px; }

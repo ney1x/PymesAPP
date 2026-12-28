@@ -119,15 +119,17 @@ export default function Predicciones() {
 
   const chartData = mostrar
     .filter((p) => !search || p.producto.nombre.toLowerCase().includes(search.toLowerCase()))
-    .slice(0, 8)
     .map((p) => ({
-      name: p.producto.nombre.length > 16 ? p.producto.nombre.slice(0, 16) + '…' : p.producto.nombre,
+      // Hasta dos líneas en el eje; el nombre completo sale al tocar la barra.
+      name: p.producto.nombre.length > 30 ? p.producto.nombre.slice(0, 29).trimEnd() + '…' : p.producto.nombre,
       nombreCompleto: p.producto.nombre,
       // Granel en lb/L, no en g/ml: si no, un producto a granel aplasta
       // la escala de la gráfica y el promedio de las recomendaciones.
       demanda: cantidadEnUnidadVenta(p.demandaPredicha, p.producto),
       unidad: p.producto.granel ? p.producto.unidadVenta : 'uds',
-    }));
+    }))
+    .sort((a, b) => b.demanda - a.demanda)
+    .slice(0, 8);
 
   const tablaDatos = mostrar
     .filter((p) => !search || p.producto.nombre.toLowerCase().includes(search.toLowerCase()));
@@ -254,16 +256,16 @@ export default function Predicciones() {
             <div className="card-title">Demanda comparada</div>
             <p className="muted prediccion-chart-nota">Unidades estimadas en el horizonte elegido, mayor a menor.</p>
             <ResponsiveContainer width="100%" height={Math.max(160, chartData.length * 40 + 16)}>
-              <BarChart data={chartData} layout="vertical" margin={{ top: 4, right: 16, left: 0, bottom: 0 }} barCategoryGap="28%">
+              <BarChart data={chartData} layout="vertical" margin={{ top: 4, right: 16, left: 4, bottom: 0 }} barCategoryGap="28%">
                 <CartesianGrid strokeDasharray="3 3" stroke="#D9E2EC" horizontal={false} />
                 <XAxis type="number" tick={{ fontSize: 11, fill: '#556C82' }} axisLine={{ stroke: '#D9E2EC' }} tickLine={false} allowDecimals={false} />
                 <YAxis
                   type="category"
                   dataKey="name"
-                  tick={{ fontSize: 12, fill: '#172B4D' }}
+                  tick={{ fontSize: 11, fill: '#172B4D' }}
                   axisLine={false}
                   tickLine={false}
-                  width={116}
+                  width={122}
                   interval={0}
                 />
                 <Tooltip
