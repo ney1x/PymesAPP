@@ -187,20 +187,26 @@ const inviteMiembro = async (pymeId, invitador, { email, roles, sedeId }) => {
     throw new ApiError(404, 'No existe ninguna cuenta con ese correo. La persona debe registrarse primero.');
   }
 
-  const existente = await prisma.pyme_membresia.findFirst({
+  // Sin sede puede haber más de una fila (NULL no choca en el @@unique): basta
+  // con que una esté vigente para no invitar de nuevo.
+  const existentes = await prisma.pyme_membresia.findMany({
     where: { userId: user.id, pymeId: Number(pymeId), sedeId: sedeId ? Number(sedeId) : null },
   });
+  if (existentes.some((m) => m.activo && m.estado !== 'RECHAZADA')) {
+    throw new ApiError(409, 'Este usuario ya es miembro de la PYME o tiene una invitación pendiente');
+  }
 
+  const [existente] = existentes;
   if (existente) {
-    if (existente.estado !== 'RECHAZADA') {
-      throw new ApiError(409, 'Este usuario ya es miembro de la PYME o tiene una invitación pendiente');
-    }
-    // Rechazó antes: reabrir la misma fila como invitación nueva en vez de
-    // acumular filas muertas (el @@unique userId+pymeId+sedeId no lo permitiría).
+    // Rechazó, lo quitaron o se fue: reabrir la misma fila como invitación nueva
+    // en vez de acumular filas muertas (el @@unique userId+pymeId+sedeId no lo
+    // permitiría). `activo` y `estado` cambian juntos: activa pero ACEPTADA le
+    // devolvería el acceso sin que acepte.
     const reabierta = await prisma.pyme_membresia.update({
       where: { id: existente.id },
       data: {
         rol,
+        activo: true,
         estado: 'PENDIENTE',
         invitadoPorId: invitador.id,
         respondidoAt: null,
