@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useOutletContext } from 'react-router-dom';
 import { dashboardApi, pymesApi } from '../api';
 import { useAsync } from '../hooks/useAsync';
 import { useEsMovil } from '../hooks/useEsMovil';
@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { usePymeFilter } from '../context/PymeFilterContext';
 import { Spinner, ErrorBox, PageHeader, EmptyState, money, moneyCompact } from '../components/ui';
 import { IconAlert } from '../components/Icons';
+import { puede, puedeEnAlguna } from '../constants/permisos';
 import { cantidadEnUnidadVenta, textoCantidad } from '../constants/unidades';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
@@ -24,6 +25,11 @@ const RANGOS_VENTAS = [
 export default function Dashboard() {
   const { user } = useAuth();
   const { pymeSeleccionada: filtroPymeId } = usePymeFilter();
+  const { pymes } = useOutletContext();
+  // Mismo criterio que la ruta /inventario (RequiereCapacidad).
+  const puedeVerInventario = filtroPymeId
+    ? puede(pymes.data?.pymes?.find((p) => String(p.id) === String(filtroPymeId))?.miRoles, 'verInventario')
+    : puedeEnAlguna(pymes.data?.pymes, 'verInventario');
   const [filtroSedeId, setFiltroSedeId] = useState('');
   const [rangoVentas, setRangoVentas] = useState('semana');
   const esMovil = useEsMovil();
@@ -294,7 +300,7 @@ export default function Dashboard() {
           <div className="card animate-fade-in-up delay-3">
             <div className="card-title">
               Productos destacados
-              <Link to="/productos" className="btn btn-outline">Gestionar</Link>
+              {puedeVerInventario && <Link to="/inventario" className="btn btn-outline">Gestionar</Link>}
             </div>
             <div className="table-wrap">
               <table>
