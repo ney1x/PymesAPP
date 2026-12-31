@@ -69,6 +69,43 @@ export const cantidadEnUnidadVenta = (base, producto) => {
   return f ? Math.round((n / f) * 10) / 10 : n;
 };
 
+// Valores de un formulario o archivo: el stock guardado (g/ml en granel) se ve y
+// se teclea en la unidad de venta, como número y sin formato.
+export const enUnidadVenta = (base, producto) => {
+  const f = producto?.granel ? factorBase(producto.unidadVenta) : null;
+  return f ? Math.round((Number(base) / f) * 1000) / 1000 : base;
+};
+
+// Inverso de `enUnidadVenta` para los tres campos de stock del formulario de
+// producto. Los tres se comparan entre sí, así que van en la misma unidad.
+export const stockDesdeForm = (form) => {
+  const enBase = (v) => (form.granel ? aBase(v, form.unidadVenta) : Number(v));
+  return {
+    stockActual: enBase(form.stockActual),
+    stockMinimo: enBase(form.stockMinimo),
+    stockSeguridad: enBase(form.stockSeguridad),
+  };
+};
+
+// Cifra y unidad por separado, para pintarlas con distinto tamaño. Con tres
+// decimales: 20 g son 0,04 lb, no 0.
+export const partesCantidad = (base, producto) =>
+  producto?.granel && factorBase(producto.unidadVenta)
+    ? { valor: formatDesdeBase(Math.round(base), producto.unidadVenta, { conUnidad: false }), unidad: producto.unidadVenta }
+    : { valor: String(Math.round(base)), unidad: 'uds' };
+
+// Stock dentro de una frase: "2 lb", o solo el número si se cuenta por pieza.
+export const textoStock = (base, producto) => {
+  const { valor, unidad } = partesCantidad(base, producto);
+  return producto?.granel ? `${valor} ${unidad}` : valor;
+};
+
+// Conteo que no puede sumar piezas con gramos: "25 unidades y 2 productos a granel".
+export const textoPiezasYGranel = (piezas, granel) => {
+  const texto = `${String(piezas || 0).replace('.', ',')} unidades`;
+  return granel ? `${texto} y ${granel} producto${granel === 1 ? '' : 's'} a granel` : texto;
+};
+
 // Texto corto: "251 uds" / "63,3 lb".
 export const textoCantidad = (base, producto) =>
   producto?.granel && factorBase(producto.unidadVenta)

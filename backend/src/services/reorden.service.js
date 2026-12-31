@@ -2,6 +2,7 @@ const prisma = require('../lib/prisma');
 const mlClient = require('../lib/mlClient');
 const { accesoWhere } = require('./acceso.util');
 const { claveMotor, enParalelo } = require('../lib/motor.util');
+const { factorDeProducto } = require('../lib/unidades.util');
 
 const DIAS_FORECAST_DEFAULT = 30;
 
@@ -113,8 +114,11 @@ const listar = async (user, { pymeId, diasForecast } = {}) => {
     (producto) => analizarProducto(producto, dias, motor)
   );
 
+  // Se comparan libras o litros con piezas, no gramos: si no, el granel iría
+  // siempre primero.
+  const cantidadDeVenta = (r) => r.cantidad / factorDeProducto(r.producto);
   return resultados.sort(
-    (a, b) => Number(b.comprar) - Number(a.comprar) || b.cantidad - a.cantidad
+    (a, b) => Number(b.comprar) - Number(a.comprar) || cantidadDeVenta(b) - cantidadDeVenta(a)
   );
 };
 

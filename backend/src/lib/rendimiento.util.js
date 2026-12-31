@@ -131,7 +131,8 @@ const stockPorDia = ({ registros, productoIds, desde, hasta }) => {
 
 /**
  * Indicadores de inventario por producto y totales.
- * productos: [{ id, nombre, precioBase }]  (precio por unidad base)
+ * productos: [{ id, nombre, granel, precioBase }]
+ * Ventas, ajustes, costo y precio van en la unidad de venta (pieza, libra, litro…).
  * stock:     Map productoId -> [{ fecha, stock|null }]
  * ventas:    [{ productoId, fecha: Date, unidades }]
  * ajustes:   [{ productoId, motivo, cantidad (con signo), costoUnitario }]
@@ -175,6 +176,7 @@ const indicadoresInventario = ({ productos, stock, ventas, ajustes }) => {
     };
   });
 
+  const granel = new Set(productos.filter((p) => p.granel).map((p) => p.id));
   const diasProducto = filas.reduce((a, f) => a + f.diasConDato, 0);
   const diasSinStock = filas.reduce((a, f) => a + f.diasSinStock, 0);
   return {
@@ -185,7 +187,9 @@ const indicadoresInventario = ({ productos, stock, ventas, ajustes }) => {
       pctDiasSinStock: diasProducto ? r1((diasSinStock / diasProducto) * 100) : null,
       ventasPerdidasValor: filas.reduce((a, f) => a + f.ventasPerdidasValor, 0),
       mermaCosto: filas.reduce((a, f) => a + f.mermaCosto, 0),
-      mermaUnid: r1(filas.reduce((a, f) => a + f.mermaUnid, 0)),
+      // Libras y piezas no se suman: los productos a granel con merma se cuentan aparte.
+      mermaUnid: r1(filas.reduce((a, f) => a + (granel.has(f.productoId) ? 0 : f.mermaUnid), 0)),
+      mermaGranel: filas.filter((f) => granel.has(f.productoId) && f.mermaCosto > 0).length,
     },
     porProducto: filas.sort((a, b) => b.diasSinStock - a.diasSinStock || b.mermaCosto - a.mermaCosto),
   };

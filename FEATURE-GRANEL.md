@@ -75,6 +75,12 @@ unidad de siempre. Nada de esto viaja en el código — es el `codigo` → looku
 `productos.unidad` (`g` / `ml`; `null` para productos por unidad). La columna
 `ventas.unidades` del esquema IA ya era `Decimal`, no hizo falta tocarla.
 
+## Importar y exportar
+
+La plantilla y el export traen las columnas `granel` (`si`) y `unidadVenta`. El
+stock, el mínimo y las ventas de esas filas van en la unidad de venta (libras,
+litros…), igual que en el formulario; el backend los guarda en g/ml.
+
 ## Alcance de este cambio
 
 **Backend:** `schema.prisma` (2 columnas en `producto`, sin tablas nuevas,
@@ -93,13 +99,6 @@ código; tabla/cards muestran el stock en su unidad), `styles.css`,
 
 ## Pendiente de pulir
 
-- `predicciones` / `reorden` muestran cantidades granel en g/ml crudos
-  ("comprar 8500" en vez de "8,5 kg") — la matemática es correcta, falta el
-  formato.
-- Herramientas del asistente de IA (`consultar_stock`, `info_producto`…):
-  textos en unidades.
-- Import/export Excel: la importación ya acepta columnas `granel` /
-  `unidadVenta`; falta reflejarlas en la plantilla y el export.
 - Venta a granel desde el asistente de IA (`POST /ventas`, ruta de una línea)
   — hoy da un 400 limpio, no está soportada.
 - `frontend/src/pages/Productos.jsx` es código muerto (no ruteado); si algún

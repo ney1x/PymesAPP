@@ -299,7 +299,7 @@ export default function Dashboard() {
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Mejor producto / Más vendido</th><th>Unidades vendidas</th><th>Ingresos</th></tr>
+                  <tr><th>Mejor producto / Más vendido</th><th>Cantidad vendida</th><th>Ingresos</th></tr>
                 </thead>
                 <tbody>
                   {topProductos.length === 0 ? (
@@ -319,7 +319,7 @@ export default function Dashboard() {
                         }
                       }}>
                         <td>{p.nombre}</td>
-                        <td>{p.unidades}</td>
+                        <td>{textoCantidad(p.unidades, p)}</td>
                         <td>{money(p.ingresos)}</td>
                       </tr>
                     ))

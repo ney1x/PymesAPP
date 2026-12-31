@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import * as XLSX from 'xlsx';
 import { Modal, Button, ErrorBox } from './ui';
 import { productosApi } from '../api';
+import { enUnidadVenta } from '../constants/unidades';
 import SedeDestino, { useSedeDestino } from './SedeDestino';
 
 const COLUMNAS = [
   'nombre', 'codigo', 'categoria', 'precioVenta', 'costo', 'stockActual', 'stockMinimo', 'ventas',
-  'unidadesPorCaja', 'codigoCaja', 'precioCaja', 'costoCaja',
+  'unidadesPorCaja', 'codigoCaja', 'precioCaja', 'costoCaja', 'granel', 'unidadVenta',
 ];
 
 // Variantes de encabezado aceptadas por columna interna (normalizadas: sin
@@ -26,6 +27,8 @@ const ALIAS_COLUMNAS = {
   codigoCaja: ['codigocaja', 'skucaja', 'barrascaja', 'codigobulto'],
   precioCaja: ['preciocaja', 'preciobulto', 'precioxcaja'],
   costoCaja: ['costocaja', 'costobulto', 'costoxcaja'],
+  granel: ['granel', 'agranel'],
+  unidadVenta: ['unidadventa', 'unidaddeventa'],
 };
 
 const COLUMNAS_REQUERIDAS = ['nombre', 'precioVenta', 'costo'];
@@ -64,8 +67,10 @@ function mapearEncabezados(encabezadosCrudos) {
 function descargarPlantilla() {
   const datos = [
     COLUMNAS,
-    ['Arroz 1kg', 'ARZ-001', 'Granos', 4500, 3200, 50, 10, 0, '', '', '', ''],
-    ['Café en sobres', 'CAF-002', 'Bebidas', 800, 550, 400, 40, 0, 40, 'CAF-002-CAJA', 28000, 20000],
+    ['Arroz 1kg', 'ARZ-001', 'Granos', 4500, 3200, 50, 10, 0, '', '', '', '', '', ''],
+    ['Café en sobres', 'CAF-002', 'Bebidas', 800, 550, 400, 40, 0, 40, 'CAF-002-CAJA', 28000, 20000, '', ''],
+    // A granel: precio, costo y stock van por la unidad de venta (aquí, libras).
+    ['Arroz a granel', 'ARG-003', 'Granos', 2800, 2100, 60, 10, 0, '', '', '', '', 'si', 'lb'],
   ];
   const hoja = XLSX.utils.aoa_to_sheet(datos);
   const libro = XLSX.utils.book_new();
@@ -209,13 +214,15 @@ export default function ImportarProductosModal({ open, onClose, pymes, onImporte
         p.categoria || '',
         p.precioVenta,
         p.costo,
-        p.inventario?.stockActual ?? 0,
-        p.inventario?.stockMinimo ?? 0,
+        enUnidadVenta(p.inventario?.stockActual ?? 0, p),
+        enUnidadVenta(p.inventario?.stockMinimo ?? 0, p),
         p._count?.ventas ?? 0,
         p.unidadesPorCaja ?? '',
         p.codigoCaja ?? '',
         p.precioCaja ?? '',
         p.costoCaja ?? '',
+        p.granel ? 'si' : '',
+        p.granel ? p.unidadVenta : '',
       ]);
       const hoja = XLSX.utils.aoa_to_sheet([COLUMNAS, ...filas]);
       const pymeNombre = (pymes.find((p) => String(p.id) === pymeId)?.nombre || 'productos')

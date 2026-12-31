@@ -8,7 +8,7 @@ const {
   exigirCapacidadEnSede, exigirSedeDestino, resolverSedeDestino,
 } = require('./acceso.util');
 const { ocultarCosto } = require('./permisos');
-const { UNIDADES_GRANEL } = require('../lib/unidades.util');
+const { UNIDADES_GRANEL, factorDeProducto } = require('../lib/unidades.util');
 
 // Únicos campos que se aceptan del cliente. `pymeId` y `sedeId` van aparte porque
 // exigen permiso en el destino; el resto del body (id, relaciones) se ignora.
@@ -214,7 +214,15 @@ const bulkCreate = async (user, { pymeId, sedeId: sedePedida, productos: filas }
             costoCaja: fila.costoCaja,
           })
         );
+      if (esGranel && !granel) throw new Error(`unidadVenta inválida para granel (usa ${UNIDADES_GRANEL.join(', ')})`);
       await validarCodigoCaja(pyme.id, codigoCaja, codigo);
+
+      // En el archivo, el stock y las ventas de un granel van en libras, litros…
+      // igual que en el formulario; se guardan en g/ml, y el precio de la venta
+      // por g/ml (como en facturas.service).
+      const factor = factorDeProducto({ granel, unidadVenta });
+      const enBase = (v) => (granel ? Math.round(v * factor) : v);
+      const cantidadVendida = Math.round(ventas * factor);
 
       const producto = await prisma.$transaction(async (tx) => {
         const creado = await tx.producto.create({
@@ -225,7 +233,7 @@ const bulkCreate = async (user, { pymeId, sedeId: sedePedida, productos: filas }
         });
 
         await tx.inventario.create({
-          data: { productoId: creado.id, sedeId, stockActual, stockMinimo },
+          data: { productoId: creado.id, sedeId, stockActual: enBase(stockActual), stockMinimo: enBase(stockMinimo) },
         });
 
         if (ventas > 0) {
@@ -234,9 +242,10 @@ const bulkCreate = async (user, { pymeId, sedeId: sedePedida, productos: filas }
               pymeId: pyme.id,
               sedeId,
               productoId: creado.id,
-              cantidad: Math.round(ventas),
-              precioUnitario: precioVenta,
-              costoUnitario: costo,
+              cantidad: cantidadVendida,
+              ...(granel ? { presentacion: 'GRANEL' } : {}),
+              precioUnitario: precioVenta / factor,
+              costoUnitario: costo / factor,
               total: precioVenta * ventas,
             },
           });
@@ -252,8 +261,8 @@ const bulkCreate = async (user, { pymeId, sedeId: sedePedida, productos: filas }
             producto,
             pyme,
             sede,
-            cantidad: Math.round(ventas),
-            precioUnitario: precioVenta,
+            cantidad: cantidadVendida,
+            precioUnitario: precioVenta / factor,
             fecha: new Date(),
           });
         } catch (err) {

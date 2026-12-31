@@ -33,6 +33,10 @@ const unidadBaseDe = (u) => (dimensionDe(u) === 'VOLUMEN' ? 'ml' : 'g');
 // Cuántas unidades base (g / ml) vale 1 `unidad`.
 const factorBase = (unidad) => FACTOR_BASE[unidad] ?? null;
 
+// Unidades base que vale 1 unidad de venta de un producto: 500 para uno por
+// libra, 1 para uno por pieza. Divide el stock o multiplica por ella el costo.
+const factorDeProducto = (producto) => (producto?.granel && factorBase(producto.unidadVenta)) || 1;
+
 // unidad base (g/ml, entero) -> texto legible en `unidadVenta`: 750 -> "1,5 lb"
 const formatDesdeBase = (base, unidadVenta, { conUnidad = true } = {}) => {
   const f = factorBase(unidadVenta);
@@ -54,5 +58,6 @@ module.exports = {
   dimensionDe,
   unidadBaseDe,
   factorBase,
+  factorDeProducto,
   formatDesdeBase,
 };

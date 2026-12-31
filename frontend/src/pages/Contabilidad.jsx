@@ -5,6 +5,7 @@ import { useAsync } from '../hooks/useAsync';
 import { useEsMovil } from '../hooks/useEsMovil';
 import { usePymeFilter } from '../context/PymeFilterContext';
 import { puede, puedeEnSede } from '../constants/permisos';
+import { textoCantidad, textoPiezasYGranel } from '../constants/unidades';
 import {
   Spinner, ErrorBox, PageHeader, EmptyState, Modal, Button, IconButton, money, moneyCompact, date,
 } from '../components/ui';
@@ -454,7 +455,7 @@ export default function Contabilidad() {
                         <span className="rank-pos">{i + 1}</span>
                         <div className="rank-info">
                           <strong>{p.nombre}</strong>
-                          <small>{money(p.ingresos)} en ventas · {p.unidades} uds</small>
+                          <small>{money(p.ingresos)} en ventas · {textoCantidad(p.unidades, p)}</small>
                         </div>
                         <div className="dashboard-rank-metric">
                           <Cifra tipo="ingreso">{money(p.margen)}</Cifra>
@@ -493,7 +494,7 @@ export default function Contabilidad() {
                   <li>
                     <span>Capital inmovilizado en inventario</span>
                     <strong>{money(inventario?.capitalInmovilizado || 0)}</strong>
-                    <small>{inventario?.unidades || 0} unidades a costo, sin vender</small>
+                    <small>{textoPiezasYGranel(inventario?.unidades, inventario?.granel)}, a costo y sin vender</small>
                   </li>
                   {proyeccion && (
                     <li>
