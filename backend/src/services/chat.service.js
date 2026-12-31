@@ -8,6 +8,7 @@ const reordenService = require('./reorden.service');
 const dashboardService = require('./dashboard.service');
 const ventasService = require('./ventas.service');
 const contabilidadService = require('./contabilidad.service');
+const preguntasService = require('./preguntas.service');
 const { pymeIdsConCapacidad, capacidadEnTodas } = require('./permisos');
 const { accesoCondiciones, cumpleAcceso } = require('./acceso.util');
 const { factorBase } = require('../lib/unidades.util');
@@ -1509,6 +1510,7 @@ class ChatService {
     this.ultimaDuda = new Map();
     // undefined = según la configuración; las pruebas inyectan el suyo.
     this.lecciones = undefined;
+    this.registrarPregunta = preguntasService.registrar;
     // Cola de promesas por usuario: serializa requests concurrentes del
     // MISMO usuario para que no se pisen conversationHistory/productContext/
     // pendingIntents (bug reproducido: una pregunta de ganancias devolviendo
@@ -1535,6 +1537,15 @@ class ChatService {
     }
   }
 
+  // Material para lecciones nuevas. Si falla, el usuario no debe notarlo.
+  async _registrarSinLeccion(pregunta) {
+    try {
+      await this.registrarPregunta(pregunta);
+    } catch (err) {
+      console.error('[rag] No se pudo registrar la pregunta:', err.message);
+    }
+  }
+
   /**
    * Responde una duda con las lecciones. En una pregunta mixta, la cifra la da el
    * flujo normal y la explicación va en un bloque aparte. Devuelve null si hay que
@@ -1550,6 +1561,7 @@ class ChatService {
     if (estado === 'fallo') return bloqueDato;
     const explicacion = estado === 'respondida' ? texto : MENSAJE_SIN_LECCION;
     if (estado === 'respondida') this.ultimaDuda.set(user.id, { duda, respuesta: texto });
+    else await this._registrarSinLeccion(tipo === 'seguimiento' ? `${anterior.duda} → ${duda}` : duda);
     const respuesta = bloqueDato ? `${bloqueDato}\n\n${explicacion}` : explicacion;
     this._saveDirectExchange(user.id, mensaje, respuesta);
     return respuesta;
@@ -2025,6 +2037,7 @@ class ChatService {
         this._saveDirectExchange(user.id, mensaje, texto);
         return texto;
       }
+      if (estado === 'sin_leccion') await this._registrarSinLeccion(mensaje);
     }
 
     // Nada resolvio: ni los fast-paths deterministas ni _resolverConLLM (que

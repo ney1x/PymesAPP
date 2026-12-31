@@ -25,6 +25,7 @@ const ARCHIVOS = {
   'lib/mlClient.js': 'mlClient.js',
   'lib/llm/index.js': 'llm.js',
   'lib/rag/respuesta.js': 'lecciones.js',
+  'routes/lecciones.routes.js': 'leccionesRutas.js',
   'lib/iaSync.js': 'iaSync.js',
   'utils/mailer.js': 'mailer.js',
   'config/env.js': 'env.js',

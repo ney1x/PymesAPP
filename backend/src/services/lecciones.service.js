@@ -26,6 +26,17 @@ function crearLecciones({ db = prisma, alCambiar = () => obtenerIndexador().desp
     return leccion;
   }
 
+  async function listar() {
+    const lecciones = await db.leccion.findMany({
+      select: {
+        id: true, titulo: true, contenido: true, estado: true, indiceEstado: true, indiceError: true, updatedAt: true,
+        _count: { select: { fragmentos: true } },
+      },
+      orderBy: { titulo: 'asc' },
+    });
+    return lecciones.map(({ _count, ...l }) => ({ ...l, fragmentos: _count.fragmentos }));
+  }
+
   async function crear({ titulo, contenido = '', estado = 'BORRADOR' }) {
     const leccion = await db.leccion.create({ data: validar({ titulo, contenido, estado }) });
     alCambiar();
@@ -63,7 +74,7 @@ function crearLecciones({ db = prisma, alCambiar = () => obtenerIndexador().desp
     alCambiar();
   }
 
-  return { crear, actualizar, eliminar };
+  return { listar, crear, actualizar, eliminar };
 }
 
 module.exports = { ...crearLecciones(), crearLecciones };

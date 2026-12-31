@@ -520,3 +520,17 @@ model leccion_fragmento {
   @@id([leccionId, fragmentoId])
   @@index([fragmentoId])
 }
+
+// Dudas que el asistente no supo responder, para escribir lecciones nuevas. Sin
+// usuario ni PYME a propósito, y se borran a los 90 días (preguntas.service.js).
+model pregunta_sin_respuesta {
+  id        Int      @id @default(autoincrement())
+  // Hash del texto normalizado: agrupa la misma pregunta escrita distinto.
+  clave     String   @unique @db.Char(64)
+  texto     String   @db.VarChar(500)
+  veces     Int      @default(1)
+  createdAt DateTime @default(now())
+  ultimaVez DateTime @default(now())
+
+  @@index([ultimaVez])
+}

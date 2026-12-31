@@ -4214,3 +4214,11 @@ tbody tr.member-row-pendiente:hover { background: var(--warning-soft); }
   .dash-chart-sub,
   .prediccion-chart-nota { color: var(--text); }
 }
+
+/* ======================== LECCIONES (ADMIN) ======================== */
+.leccion-texto { white-space: pre-wrap; overflow-wrap: anywhere; }
+.leccion-error { font-size: 12px; margin-top: var(--sp-1); max-width: 260px; overflow-wrap: anywhere; }
+.leccion-resultado { margin-top: var(--sp-5); }
+.leccion-fragmentos { list-style: none; margin: 0; padding: 0; }
+.leccion-fragmentos li { padding: var(--sp-3) 0; border-top: 1px solid var(--border); }
+.leccion-fragmento-cabecera { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); }

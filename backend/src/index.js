@@ -2,6 +2,7 @@ const app = require('./app');
 const { port, nodeEnv } = require('./config/env');
 const { reasignarHistorial } = require('./lib/motorHistorial');
 const { obtenerIndexador } = require('./lib/rag/indexador');
+const { programarPurga } = require('./services/preguntas.service');
 
 let server;
 
@@ -17,6 +18,7 @@ reasignarHistorial()
   .finally(() => {
     server = app.listen(port, () => {
       console.log(`[backend] API escuchando en http://localhost:${port} (${nodeEnv})`);
+      programarPurga();
       // Indexar es auxiliar: una configuración inválida no debe tumbar la API.
       try {
         obtenerIndexador().arrancar();

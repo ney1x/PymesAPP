@@ -11,14 +11,18 @@ const USER = { id: 2, rol: 'COMERCIANTE' };
 // `lecciones`: función que recibe la petición y devuelve el resultado del redactor.
 async function conversar(lecciones, mensajes, llm) {
   const pedidos = [];
+  const registradas = [];
+  const registrarOriginal = chat.registrarPregunta;
+  chat.registrarPregunta = async (texto) => { registradas.push(texto); throw new Error('sin base'); };
   chat.limpiarHistorial(USER.id);
   chat.lecciones = lecciones && { responder: async (p) => { pedidos.push(p); return lecciones(p); } };
   chat.llm = llm || { chat: async () => { throw new Error('sin Ollama'); } };
   try {
     const respuestas = [];
     for (const m of mensajes) respuestas.push(await chat.procesarMensaje(USER, m));
-    return { respuestas, pedidos };
+    return { respuestas, pedidos, registradas };
   } finally {
+    chat.registrarPregunta = registrarOriginal;
     chat.lecciones = undefined;
     chat.llm = null;
     chat.limpiarHistorial(USER.id);
@@ -80,6 +84,32 @@ test('lo que nadie supo resolver se intenta con las lecciones, después de las h
   assert.equal(respuestas[0], 'La app no maneja fiado.');
   const sin = await conversar(() => ({ estado: 'sin_leccion' }), ['blablabla zzz']);
   assert.match(sin.respuestas[0], /No logré identificar/);
+});
+
+test('registra solo lo que no tiene lección, y un fallo al registrar no afecta al chat', async () => {
+  const sin = () => ({ estado: 'sin_leccion' });
+  const casos = [
+    [sin, ['¿Cómo conecto Shopify?'], ['¿Cómo conecto Shopify?']],
+    [sin, ['¿Cuánto vendí hoy y cómo conecto Shopify?'], ['cómo conecto Shopify?']],
+    [sin, ['blablabla zzz'], ['blablabla zzz']],
+    [() => ({ estado: 'fallo' }), ['¿Cómo conecto Shopify?'], []],
+    [responde('Así.'), ['¿Cómo anulo?', '¿Cuánto vendí hoy?'], []],
+    [null, ['¿Cómo conecto Shopify?'], []],
+  ];
+  for (const [lecciones, mensajes, esperadas] of casos) {
+    const { respuestas, registradas } = await conversar(lecciones, mensajes);
+    assert.deepEqual(registradas, esperadas);
+    assert.ok(respuestas.every((r) => !/^No pude obtener/.test(r)));
+  }
+});
+
+test('un seguimiento se registra junto a la duda anterior para que se entienda', async () => {
+  let n = 0;
+  const { registradas } = await conversar(
+    () => { n += 1; return n === 1 ? { estado: 'respondida', texto: 'Así.' } : { estado: 'sin_leccion' }; },
+    ['¿Cómo anulo?', '¿Y si me equivoco?'],
+  );
+  assert.deepEqual(registradas, ['¿Cómo anulo? → ¿Y si me equivoco?']);
 });
 
 test.after(() => require('../lib/prisma').$disconnect());

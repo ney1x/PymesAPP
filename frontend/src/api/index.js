@@ -122,3 +122,14 @@ export const chatApi = {
   enviar: (mensaje, config) => client.post('/chat', { mensaje }, config),
   limpiarHistorial: () => client.delete('/chat/historial'),
 };
+
+// Solo para el ADMIN global.
+export const leccionesApi = {
+  list: () => client.get('/lecciones'),
+  create: (data) => client.post('/lecciones', data),
+  update: (id, data) => client.put(`/lecciones/${id}`, data),
+  remove: (id) => client.delete(`/lecciones/${id}`),
+  probar: (pregunta) => client.post('/lecciones/probar', { pregunta }),
+  preguntas: () => client.get('/lecciones/preguntas'),
+  descartarPregunta: (id) => client.delete(`/lecciones/preguntas/${id}`),
+};
