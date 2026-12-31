@@ -41,7 +41,6 @@ const registerValidations = validate([
   body('nombre').notEmpty().withMessage('El nombre es obligatorio'),
   body('email').isEmail().withMessage('Correo inválido'),
   body('password').isLength({ min: 6 }).withMessage('La contraseña debe tener al menos 6 caracteres'),
-  body('rol').optional().isIn(['COMERCIANTE', 'ADMIN']).withMessage('Rol inválido'),
   body('telefono').optional().isString(),
 ]);
 
