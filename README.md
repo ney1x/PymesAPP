@@ -303,21 +303,180 @@ Todo el sistema puede ejecutarse mediante Docker Compose.
 
 | Servicio | Origen | Puerto host (default) |
 |---|---|---|
-| mysql | `mysql:8.0` | 3307 → 3306 |
-| ollama | `ollama/ollama` | 11434 |
-| backend | `./backend` | 4000 |
-| ml-service | `./ml-service` | 8000 |
-| frontend | `./frontend` | 8080 |
+| mysql | `mysql:8.0` | `127.0.0.1:3307` → 3306 |
+| ollama | `ollama/ollama` | `127.0.0.1:11434` |
+| backend | `./backend` | 4000 (toda la red) |
+| ml-service | `./ml-service` | `127.0.0.1:8000` |
+| frontend | `./frontend` | 8080 (toda la red) |
+
+MySQL, Ollama y el motor de predicción solo se pueden abrir desde el propio equipo. Los contenedores se comunican entre sí por la red interna de Docker. La aplicación web llega a la API a través de nginx (`/api` en el 8080), así que no necesita el 4000 desde otros equipos.
 
 El servicio `ollama` está configurado para usar **GPU NVIDIA** (`deploy.resources.reservations.devices`, `driver: nvidia`) cuando el host dispone de **NVIDIA Container Toolkit**. En Docker Desktop (Windows/Mac) con soporte GPU habilitado funciona sin pasos adicionales; en Linux es necesario tener el toolkit instalado.
 
-Primer despliegue:
+## Variables del `.env` de la raíz
 
-```bash
+Docker Compose lee un archivo `.env` en la **raíz** del proyecto (distinto del `backend/.env` de desarrollo local). No se sube al repositorio.
+
+| Variable | Obligatoria | Default | Uso |
+|---|:---:|---|---|
+| `MYSQL_ROOT_PASSWORD` | Sí | — | Clave de `root` en MySQL |
+| `MYSQL_PASSWORD` | Sí | — | Clave del usuario `pymes`, con el que entran backend y ml-service |
+| `JWT_SECRET` | Sí | — | Firma las sesiones. Si cambia, todos deben volver a iniciar sesión |
+| `MYSQL_BIND` | No | `127.0.0.1` | Dirección del equipo donde se publica MySQL |
+| `ML_BIND` | No | `127.0.0.1` | Dirección donde se publica el motor de predicción |
+| `OLLAMA_BIND` | No | `127.0.0.1` | Dirección donde se publica Ollama |
+| `MYSQL_HOST_PORT` | No | `3307` | Puerto de MySQL en el equipo |
+| `ML_HOST_PORT` | No | `8000` | Puerto del motor de predicción |
+| `OLLAMA_HOST_PORT` | No | `11434` | Puerto de Ollama |
+| `BACKEND_HOST_PORT` | No | `4000` | Puerto de la API |
+| `FRONTEND_HOST_PORT` | No | `8080` | Puerto de la aplicación web |
+| `OLLAMA_URL` | No | `http://ollama:11434/v1` | Ollama que usa el backend |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | No | vacío | Envío de correos (ver [Backend](#backend)) |
+| `RAG_HABILITADO`, `RAG_UMBRAL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | No | ver [Backend](#backend) | Lecciones del asistente |
+
+`MYSQL_ROOT_PASSWORD` y `MYSQL_PASSWORD` van dentro de una URL de conexión: usa solo letras y números. Sin las tres variables obligatorias, cualquier comando `docker compose` (también `ps`, `logs` o `down`) se detiene con un mensaje.
+
+## Primer arranque
+
+Para una instalación nueva. Si ya tienes datos de una versión anterior, sigue [Actualizar una instalación existente](#actualizar-una-instalación-existente).
+
+Desde la raíz del proyecto, en PowerShell, genera las tres claves (64 caracteres hexadecimales cada una) y guárdalas en `.env` sin que aparezcan en pantalla ni en el historial. Ejecútalo **una sola vez**:
+
+```powershell
+Add-Content -Path .env -Encoding ascii -Value ''; foreach ($n in 'MYSQL_ROOT_PASSWORD','MYSQL_PASSWORD','JWT_SECRET') { $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); Add-Content -Path .env -Encoding ascii -Value ($n + '=' + -join ($b | ForEach-Object { $_.ToString('x2') })) }
+```
+
+Después levanta todo:
+
+```powershell
 docker compose up -d --build
 ```
 
+En un equipo **sin tarjeta NVIDIA** ese comando falla al arrancar Ollama. Usa estos dos: todo funciona menos lo que necesita el modelo de lenguaje.
+
+```powershell
+docker compose up -d --wait mysql
+```
+
+```powershell
+docker compose up -d --build --no-deps ml-service backend frontend
+```
+
 Al iniciar: el contenedor `ollama` descarga los modelos `qwen3:8b` y `qwen3-embedding:0.6b` (una sola vez; se conservan en el volumen `ollama_data` entre reinicios), y el contenedor `backend` aplica el esquema de Prisma y siembra datos de ejemplo automáticamente (`npx prisma db push && npm run seed`) antes de arrancar. No se requieren pasos manuales adicionales.
+
+## Actualizar una instalación existente
+
+Las variables `MYSQL_*` solo se aplican cuando MySQL crea su volumen. En una instalación anterior, las claves guardadas siguen siendo `root/root` y `pymes/pymes123`, y el backend no podrá conectar hasta cambiarlas. Estos pasos conservan los datos. Ejecútalos en orden, desde la raíz del proyecto, en Windows PowerShell; si uno falla, no sigas.
+
+> Cambiar `JWT_SECRET` **cierra todas las sesiones abiertas**: cada usuario tendrá que iniciar sesión de nuevo.
+
+Si ya habías ejecutado `docker compose up` con la versión nueva y el backend no conecta, los mismos pasos sirven.
+
+1. Genera las claves nuevas (una sola vez):
+
+```powershell
+Add-Content -Path .env -Encoding ascii -Value ''; foreach ($n in 'MYSQL_ROOT_PASSWORD','MYSQL_PASSWORD','JWT_SECRET') { $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); Add-Content -Path .env -Encoding ascii -Value ($n + '=' + -join ($b | ForEach-Object { $_.ToString('x2') })) }
+```
+
+2. Detén la aplicación para que nadie escriba durante el cambio:
+
+```powershell
+docker compose stop frontend backend ml-service
+```
+
+3. Levanta solo MySQL (usa el mismo volumen, con los mismos datos y las claves viejas):
+
+```powershell
+docker compose up -d --wait mysql
+```
+
+4. Haz la copia de seguridad dentro del contenedor (si cambiaste la clave de `root`, pon la tuya en `MYSQL_PWD`):
+
+```powershell
+docker exec -e MYSQL_PWD=root inventario_mysql mysqldump -uroot --single-transaction --routines --triggers --hex-blob --result-file=/tmp/respaldo.sql ai_inventory
+```
+
+5. Cópiala fuera del repositorio:
+
+```powershell
+docker cp inventario_mysql:/tmp/respaldo.sql "$HOME\respaldo-ai_inventory.sql"
+```
+
+6. Comprueba que está completa. Debe mostrar una línea con `Dump completed`:
+
+```powershell
+Select-String -Path "$HOME\respaldo-ai_inventory.sql" -Pattern 'Dump completed'
+```
+
+7. Lee las claves nuevas desde `.env` sin mostrarlas:
+
+```powershell
+$v = @{}; Get-Content .env | ForEach-Object { if ($_ -match '^(MYSQL_ROOT_PASSWORD|MYSQL_PASSWORD)=([A-Za-z0-9]+)\s*$') { $v[$Matches[1]] = $Matches[2] } }
+```
+
+8. Cámbialas en MySQL y deja a `pymes` con permisos solo sobre `ai_inventory`. El historial guarda el comando, no las claves. Si no imprime nada, salió bien:
+
+```powershell
+if ($v.Count -eq 2) { "CREATE USER IF NOT EXISTS 'pymes'@'%' IDENTIFIED BY '$($v.MYSQL_PASSWORD)'; ALTER USER 'pymes'@'%' IDENTIFIED BY '$($v.MYSQL_PASSWORD)'; REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'pymes'@'%'; GRANT ALL PRIVILEGES ON ``ai\_inventory``.* TO 'pymes'@'%'; ALTER USER IF EXISTS 'root'@'%' IDENTIFIED BY '$($v.MYSQL_ROOT_PASSWORD)'; ALTER USER IF EXISTS 'root'@'localhost' IDENTIFIED BY '$($v.MYSQL_ROOT_PASSWORD)';" | docker exec -i -e MYSQL_PWD=root inventario_mysql mysql -uroot } else { Write-Error 'Faltan las claves en .env' }
+```
+
+9. Levanta todo:
+
+```powershell
+docker compose up -d --build
+```
+
+   Sin tarjeta NVIDIA, usa este en su lugar:
+
+```powershell
+docker compose up -d --build --no-deps ml-service backend frontend
+```
+
+10. Comprueba que el backend responde (puede tardar un minuto):
+
+```powershell
+Invoke-RestMethod http://localhost:4000/health
+```
+
+11. Comprueba que la clave vieja ya no entra. Debe responder `Access denied`:
+
+```powershell
+docker exec -e MYSQL_PWD=root inventario_mysql mysql -uroot -h 127.0.0.1 -e 'SELECT 1'
+```
+
+12. Cuando hayas revisado tus datos en la aplicación, borra la copia del contenedor. La de tu equipo contiene todos los datos: guárdala en un lugar seguro o bórrala.
+
+```powershell
+docker exec inventario_mysql rm /tmp/respaldo.sql
+```
+
+Si algo sale mal y necesitas restaurar la copia, detén la aplicación (paso 2) y vuelve a copiarla dentro del contenedor:
+
+```powershell
+docker cp "$HOME\respaldo-ai_inventory.sql" inventario_mysql:/tmp/respaldo.sql
+```
+
+Luego impórtala, escribiendo la clave de `root` que esté vigente, y repite el paso 9:
+
+```powershell
+docker exec -it inventario_mysql mysql -uroot -p ai_inventory -e 'source /tmp/respaldo.sql'
+```
+
+## Usar el Ollama de otro equipo
+
+Ollama **no pide contraseña**: quien llegue al puerto puede usar y borrar sus modelos. Ábrelo solo en una red de confianza y nunca hacia Internet.
+
+En el equipo que presta Ollama, añade a su `.env` la línea `OLLAMA_BIND=0.0.0.0` (o su IP en esa red) y aplica el cambio:
+
+```powershell
+docker compose up -d ollama
+```
+
+En el equipo que lo usa, añade a su `.env` la línea `OLLAMA_URL=http://IP_DEL_OTRO_EQUIPO:11434/v1` y levanta los servicios sin el Ollama local:
+
+```powershell
+docker compose up -d --build --no-deps mysql ml-service backend frontend
+```
 
 ---
 
@@ -353,6 +512,8 @@ Variables de entorno relevantes para el asistente conversacional (`backend/.env`
 | `RAG_HABILITADO` | `false` | `true` hace que el chat responda dudas de uso con las lecciones publicadas |
 | `RAG_UMBRAL` | `0.5` | Similitud mínima (0 a 1) para usar una lección. `npm run rag:evaluar -- <carpeta>` sugiere el valor |
 
+Para usar el MySQL de Docker, el `DATABASE_URL` de `backend/.env` debe apuntar a `localhost:3307` con el usuario `pymes`, la clave `MYSQL_PASSWORD` del `.env` de la raíz y la base `ai_inventory`. El usuario `pymes` no puede crear bases de datos: `npm run prisma:migrate` y las pruebas que crean bases temporales necesitan entrar como `root`, con `MYSQL_ROOT_PASSWORD`.
+
 Para desarrollo local fuera de Docker se necesita una instancia de Ollama corriendo con el modelo correspondiente ya descargado (`ollama pull qwen3:8b`).
 
 Variables para el envío de correos (verificación de cuenta y recuperación de contraseña), vía Gmail SMTP:
@@ -377,6 +538,8 @@ pip install -r requirements.txt
 
 uvicorn app.main:app --reload
 ```
+
+Para usar el MySQL de Docker, define `DB_HOST=localhost`, `DB_PORT=3307`, `DB_USER=pymes`, `DB_NAME=ai_inventory` y `DB_PASSWORD` con el valor de `MYSQL_PASSWORD` del `.env` de la raíz.
 
 > `requirements.txt` instala el motor de forecast en modo editable desde la copia vendorizada dentro del repo (`vendor/ia-inventario/`), así que funciona en cualquier máquina sin rutas locales. Docker usa `requirements.docker.txt`, que apunta a la misma copia.
 
