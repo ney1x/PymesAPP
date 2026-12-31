@@ -82,3 +82,9 @@ test('el vector sobrevive al paso por la base', () => {
   const desplazado = Buffer.concat([Buffer.from([9]), aBuffer(v)]).subarray(1);
   assert.deepEqual(desdeBuffer(desplazado), v);
 });
+
+test('una pregunta cancelada interrumpe la llamada a Ollama', async () => {
+  global.fetch = async (_url, { signal }) => { signal.throwIfAborted(); };
+  const cancelado = AbortSignal.abort(new Error('cliente desconectado'));
+  await assert.rejects(ollama().embed(['x'], 'consulta', cancelado), /cliente desconectado/);
+});

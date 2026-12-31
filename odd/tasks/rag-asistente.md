@@ -24,7 +24,7 @@ Ramas: una por tarea, desde `main`. Estrategia de entrega: `ask-on-risk`. Prueba
 
 - [x] **T1** (S2, S3, S4, S5, S14) Tablas, fragmentación, `embed()` e indexado. Ruta: directa. Rama `feat/rag-indexado`.
 - [ ] **T2** (S6, S7) Búsqueda y evaluación. Ruta: directa. Rama `feat/rag-busqueda`. Código terminado; falta medir con el modelo real.
-- [ ] **T3** (S1, S8, S9, S10, S11) Integración con el chat, desactivada por defecto.
+- [x] **T3** (S1, S8, S9, S10, S11) Integración con el chat, desactivada por defecto. Ruta: directa. Rama `feat/rag-chat`.
 - [ ] **T4** (S12, S13) Pantalla de ADMIN y preguntas sin respuesta.
 
 ## Log
@@ -34,3 +34,4 @@ Ramas: una por tarea, desde `main`. Estrategia de entrega: `ask-on-risk`. Prueba
 - **L3** (2026-12-31): T1 terminada. 26 pruebas nuevas y suite completa 286 de 286 con MySQL real; falta probar el modelo real en el equipo con GPU. Riesgo: punto 4 (concurrencia del indexador).
 - **L4** (2026-12-31): la verificación independiente de T1 encontró dos fallos bloqueantes (republicación por edición simultánea y falta de solapamiento) y varios menores. Corregidos con 6 pruebas; suite 292 de 292. T2 debe filtrar los fragmentos por `modelo`.
 - **L5** (2026-12-31): búsqueda y evaluación terminadas. 16 lecciones y 46 preguntas (6 sin respuesta) en `lecciones/`, fuera de git, a la espera de la revisión del usuario y de la medición con GPU.
+- **L6** (2026-12-31): PR 21 y 22 fusionados por el usuario. T3 terminada con modelos simulados. S8 se amplió con «dónde», «se puede», «qué diferencia» y «a cuánto debería vender», porque esas preguntas de la evaluación acababan en stock o ventas.
