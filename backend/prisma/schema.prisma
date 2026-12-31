@@ -461,3 +461,62 @@ enum compras_estado {
   recibido
   cancelado
 }
+
+enum LeccionEstado {
+  BORRADOR
+  PUBLICADA
+}
+
+enum IndiceEstado {
+  PENDIENTE
+  LISTO
+  ERROR
+}
+
+// Lo que el asistente sabe explicar (dudas de uso y consejos). Son globales, no
+// de una PYME, y solo las gestiona el ADMIN global.
+model leccion {
+  id              Int                 @id @default(autoincrement())
+  titulo          String              @db.VarChar(200)
+  contenido       String              @db.MediumText
+  estado          LeccionEstado       @default(BORRADOR)
+  // Sube en cada edición: el indexador descarta su trabajo si cambió mientras tanto.
+  version         Int                 @default(1)
+  indiceEstado    IndiceEstado        @default(PENDIENTE)
+  // Modelo y reglas de fragmentación con que se indexó; si cambian, se reindexa.
+  indiceFirma     String?             @db.VarChar(120)
+  indiceIntentos  Int                 @default(0)
+  indiceReintento DateTime?
+  indiceError     String?             @db.VarChar(500)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  fragmentos      leccion_fragmento[]
+
+  @@index([estado, indiceEstado])
+}
+
+// Trozo de texto con su vector. Se guarda una vez aunque lo usen varias lecciones.
+model fragmento {
+  id        Int                 @id @default(autoincrement())
+  hash      String              @db.Char(64)
+  modelo    String              @db.VarChar(100)
+  texto     String              @db.Text
+  dimension Int
+  // Float32 little-endian, normalizado: el producto punto es la similitud coseno.
+  vector    Bytes               @db.Blob
+  createdAt DateTime            @default(now())
+  lecciones leccion_fragmento[]
+
+  @@unique([hash, modelo])
+}
+
+model leccion_fragmento {
+  leccionId   Int
+  fragmentoId Int
+  orden       Int
+  leccion     leccion   @relation(fields: [leccionId], references: [id], onDelete: Cascade)
+  fragmento   fragmento @relation(fields: [fragmentoId], references: [id], onDelete: Restrict)
+
+  @@id([leccionId, fragmentoId])
+  @@index([fragmentoId])
+}
