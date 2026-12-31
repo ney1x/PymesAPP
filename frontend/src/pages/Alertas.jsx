@@ -25,6 +25,7 @@
 import React, { useState, useMemo } from 'react';
 import { inventarioApi, reordenApi, pymesApi } from '../api';
 import { useAsync } from '../hooks/useAsync';
+import { partesCantidad, textoStock } from '../constants/unidades';
 import { Spinner, ErrorBox, PageHeader, Badge, EmptyState } from '../components/ui';
 
 export default function Alertas() {
@@ -59,6 +60,8 @@ export default function Alertas() {
       porProducto.set(inv.producto.id, {
         id: inv.producto.id,
         nombre: inv.producto.nombre,
+        granel: inv.producto.granel,
+        unidadVenta: inv.producto.unidadVenta,
         stockActual: inv.stockActual,
         bajoMinimo: true,
         stockMinimo: inv.stockMinimo,
@@ -71,6 +74,8 @@ export default function Alertas() {
       const existente = porProducto.get(r.producto.id) || {
         id: r.producto.id,
         nombre: r.producto.nombre,
+        granel: r.producto.granel,
+        unidadVenta: r.producto.unidadVenta,
         stockActual: r.stockActual,
         bajoMinimo: false,
         deficit: 0,
@@ -94,7 +99,8 @@ export default function Alertas() {
     const critico = a.stockActual === 0;
     const mostrarCifra = a.comprar && a.cantidad > 0;
     const sinCifraCalculable = !calculando && !mostrarCifra && (a.bajoMinimo || a.comprar);
-    return { critico, mostrarCifra, sinCifraCalculable };
+    const pedir = mostrarCifra ? partesCantidad(a.cantidad, a) : null;
+    return { critico, mostrarCifra, sinCifraCalculable, pedir };
   };
 
   const peor = alertas[0];
@@ -127,15 +133,15 @@ export default function Alertas() {
           <div className="alerta-spotlight-body">
             <strong className="alerta-spotlight-nombre">{peor.nombre}</strong>
             <span className="alerta-spotlight-detalle">
-              Actual {peor.stockActual}
-              {peor.bajoMinimo && ` · Mínimo ${peor.stockMinimo}`}
-              {peor.comprar && ` · Punto de reorden ${Math.round(peor.puntoReorden)} · Lead time ${peor.leadTimeDias} días`}
+              Actual {textoStock(peor.stockActual, peor)}
+              {peor.bajoMinimo && ` · Mínimo ${textoStock(peor.stockMinimo, peor)}`}
+              {peor.comprar && ` · Punto de reorden ${textoStock(peor.puntoReorden, peor)} · Lead time ${peor.leadTimeDias} días`}
             </span>
           </div>
           {peorEval.mostrarCifra ? (
             <div className="alerta-spotlight-cifra">
-              <strong>{Math.round(peor.cantidad)}</strong>
-              <span>uds a pedir ya</span>
+              <strong>{peorEval.pedir.valor}</strong>
+              <span>{peorEval.pedir.unidad} a pedir ya</span>
             </div>
           ) : peorEval.sinCifraCalculable ? (
             <span className="alerta-spotlight-fallback">Sin historial · definí la cantidad</span>
@@ -168,7 +174,7 @@ export default function Alertas() {
               // se lo gana el mismo tratamiento que ya usa el sistema para
               // "esto necesita tu atención ya" (notif-entry.unread), no un
               // color nuevo.
-              const { critico, mostrarCifra, sinCifraCalculable } = evaluarAlerta(a);
+              const { critico, mostrarCifra, sinCifraCalculable, pedir } = evaluarAlerta(a);
               return (
                 <li
                   className={`rank-item alerta-row animate-slide-in-right${critico ? ' alerta-critica' : ''}`}
@@ -178,17 +184,17 @@ export default function Alertas() {
                   <div className="rank-info">
                     <strong>{a.nombre}</strong>
                     <small>
-                      Actual {a.stockActual}
-                      {a.bajoMinimo && ` · Mínimo ${a.stockMinimo}`}
-                      {a.comprar && ` · Punto de reorden ${Math.round(a.puntoReorden)} · Lead time ${a.leadTimeDias} días`}
+                      Actual {textoStock(a.stockActual, a)}
+                      {a.bajoMinimo && ` · Mínimo ${textoStock(a.stockMinimo, a)}`}
+                      {a.comprar && ` · Punto de reorden ${textoStock(a.puntoReorden, a)} · Lead time ${a.leadTimeDias} días`}
                     </small>
                   </div>
                   <div className="alerta-row-meta">
                     {a.bajoMinimo && <Badge tone="danger">Bajo stock</Badge>}
                     {mostrarCifra && (
                       <div className="alerta-comprar-cifra">
-                        <strong>{Math.round(a.cantidad)}</strong>
-                        <span>uds a pedir</span>
+                        <strong>{pedir.valor}</strong>
+                        <span>{pedir.unidad} a pedir</span>
                       </div>
                     )}
                     {sinCifraCalculable && (

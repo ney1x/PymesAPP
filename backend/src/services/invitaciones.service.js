@@ -18,6 +18,7 @@ const findPropiaPendiente = async (id, user) => {
   const membresia = await prisma.pyme_membresia.findUnique({ where: { id: Number(id) } });
   if (!membresia) throw new ApiError(404, 'Invitación no encontrada');
   if (membresia.userId !== user.id) throw new ApiError(403, 'Esta invitación no es tuya');
+  if (!membresia.activo) throw new ApiError(400, 'Esta invitación fue retirada');
   if (membresia.estado !== 'PENDIENTE') throw new ApiError(400, 'Esta invitación ya fue respondida');
   return membresia;
 };

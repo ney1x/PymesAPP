@@ -234,9 +234,10 @@ const comparativaSedes = async (user, { pymeId, dias } = {}) => {
       ingresos: 0,
       porDiaSemana: Array.from({ length: 7 }, (_, i) => ({ dia: DIAS[i], unidades: 0 })),
     };
-    entry.unidades += v.unidades;
+    // `piezas` y no `unidades`: el granel viene en gramos o mililitros.
+    entry.unidades += v.piezas;
     entry.ingresos += v.ingresos;
-    entry.porDiaSemana[v.hora.getDay()].unidades += v.unidades;
+    entry.porDiaSemana[v.hora.getDay()].unidades += v.piezas;
     porSede.set(key, entry);
   }
 

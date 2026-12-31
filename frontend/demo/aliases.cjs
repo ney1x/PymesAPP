@@ -24,6 +24,7 @@ const ARCHIVOS = {
   'lib/ventasAgregadas.js': 'ventasAgregadas.js',
   'lib/mlClient.js': 'mlClient.js',
   'lib/llm/index.js': 'llm.js',
+  'lib/rag/respuesta.js': 'lecciones.js',
   'lib/iaSync.js': 'iaSync.js',
   'utils/mailer.js': 'mailer.js',
   'config/env.js': 'env.js',

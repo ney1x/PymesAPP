@@ -28,7 +28,7 @@ const DUENO = { id: -6, rol: 'COMERCIANTE' };
 const SIN_PERMISO = 'Tu rol no tiene permiso para ver esa información.';
 
 const producto = (id, nombre, sedeId) => ({
-  id, nombre, codigo: `P${id}`, categoria: null, pymeId: PYME, sedeId, precioVenta: 10, costo: 5, costoCaja: 50, inventario: null,
+  id, nombre, codigo: `P${id}`, categoria: null, pymeId: PYME, sedeId, precioVenta: 10, costo: 5, costoCaja: 50, estado: 'ACTIVO', inventario: null,
 });
 const PRODUCTOS = [producto(1, 'Gaseosa', NORTE), producto(2, 'Jabon', SUR)];
 

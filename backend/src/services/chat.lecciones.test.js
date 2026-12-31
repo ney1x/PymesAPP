@@ -1,0 +1,85 @@
+/**
+ * Lecciones dentro del chat. Requiere la base con el seed, como
+ * chat.service.pilot.test.js; las lecciones y Ollama son simulados.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const chat = require('./chat.service');
+
+const USER = { id: 2, rol: 'COMERCIANTE' };
+
+// `lecciones`: función que recibe la petición y devuelve el resultado del redactor.
+async function conversar(lecciones, mensajes, llm) {
+  const pedidos = [];
+  chat.limpiarHistorial(USER.id);
+  chat.lecciones = lecciones && { responder: async (p) => { pedidos.push(p); return lecciones(p); } };
+  chat.llm = llm || { chat: async () => { throw new Error('sin Ollama'); } };
+  try {
+    const respuestas = [];
+    for (const m of mensajes) respuestas.push(await chat.procesarMensaje(USER, m));
+    return { respuestas, pedidos };
+  } finally {
+    chat.lecciones = undefined;
+    chat.llm = null;
+    chat.limpiarHistorial(USER.id);
+  }
+}
+const responde = (texto) => () => ({ estado: 'respondida', texto });
+
+test('desactivado por defecto: una duda se responde como antes', async () => {
+  assert.equal(chat._lecciones(), null);
+  const { respuestas } = await conversar(null, ['¿Cómo invito a un vendedor?']);
+  assert.match(respuestas[0], /No logré identificar/);
+});
+
+test('una duda se responde con la lección y un dato no la consulta', async () => {
+  const { respuestas, pedidos } = await conversar(responde('Entra en Ventas.'), ['¿Cómo registro una venta?', '¿Cómo van mis ventas?']);
+  assert.equal(respuestas[0], 'Entra en Ventas.');
+  assert.equal(pedidos.length, 1);
+  assert.notEqual(respuestas[1], 'Entra en Ventas.');
+});
+
+test('una pregunta mixta entrega la cifra de la plantilla y luego la explicación', async () => {
+  const [solo] = (await conversar(null, ['¿Cuánto vendí hoy?'])).respuestas;
+  const { respuestas, pedidos } = await conversar(responde('No se puede anular.'), ['¿Cuánto vendí hoy y cómo anulo una venta?']);
+  assert.equal(respuestas[0], `${solo}\n\nNo se puede anular.`);
+  assert.equal(pedidos[0].duda, 'cómo anulo una venta?');
+});
+
+test('si en una mixta no hay lección o falla, el dato se entrega igual', async () => {
+  const [solo] = (await conversar(null, ['¿Cuánto vendí hoy?'])).respuestas;
+  for (const estado of ['sin_leccion', 'fallo']) {
+    const { respuestas } = await conversar(() => ({ estado }), ['¿Cuánto vendí hoy y cómo anulo una venta?']);
+    assert.ok(respuestas[0].startsWith(solo));
+  }
+});
+
+test('sin lección relevante lo admite; si falla, responde como antes', async () => {
+  const sin = await conversar(() => ({ estado: 'sin_leccion' }), ['¿Cómo conecto Shopify?']);
+  assert.match(sin.respuestas[0], /^Todavía no sé/);
+  const fallo = await conversar(() => ({ estado: 'fallo' }), ['¿Cómo conecto Shopify?']);
+  assert.match(fallo.respuestas[0], /No logré identificar/);
+});
+
+test('el seguimiento recibe solo el último intercambio, y un dato en medio lo corta', async () => {
+  const { pedidos } = await conversar(responde('Así.'), ['¿Cómo anulo?', '¿Y si me equivoco?', '¿Cuánto vendí hoy?', '¿Cómo invito?']);
+  assert.equal(pedidos[0].anterior, undefined);
+  assert.deepEqual(pedidos[1].anterior, { duda: '¿Cómo anulo?', respuesta: 'Así.' });
+  assert.equal(pedidos[1].seguimiento, true);
+  assert.equal(pedidos[2].anterior, undefined);
+});
+
+test('lo que nadie supo resolver se intenta con las lecciones, después de las herramientas', async () => {
+  const orden = [];
+  const { respuestas } = await conversar(
+    () => { orden.push('lecciones'); return { estado: 'respondida', texto: 'La app no maneja fiado.' }; },
+    ['Me pagaron por Nequi'],
+    { chat: async () => { orden.push('herramientas'); return { content: '', toolCalls: [] }; } },
+  );
+  assert.deepEqual(orden, ['herramientas', 'lecciones']);
+  assert.equal(respuestas[0], 'La app no maneja fiado.');
+  const sin = await conversar(() => ({ estado: 'sin_leccion' }), ['blablabla zzz']);
+  assert.match(sin.respuestas[0], /No logré identificar/);
+});
+
+test.after(() => require('../lib/prisma').$disconnect());

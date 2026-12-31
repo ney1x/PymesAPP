@@ -8,13 +8,16 @@ const {
   exigirCapacidadEnSede, exigirSedeDestino, resolverSedeDestino,
 } = require('./acceso.util');
 const { ocultarCosto } = require('./permisos');
-const { UNIDADES_GRANEL } = require('../lib/unidades.util');
+const { UNIDADES_GRANEL, factorDeProducto } = require('../lib/unidades.util');
+const { ACTIVO, esInactivo } = require('../lib/productoActivo.util');
 
 // Únicos campos que se aceptan del cliente. `pymeId` y `sedeId` van aparte porque
 // exigen permiso en el destino; el resto del body (id, relaciones) se ignora.
+// `estado` tampoco: solo cambia al eliminar. Una pantalla abierta desde antes lo
+// manda en ACTIVO y reviviría un producto eliminado.
 const CAMPOS_PRODUCTO = [
   'nombre', 'descripcion', 'codigo', 'categoria', 'precioVenta', 'costo', 'leadTimeDias', 'stockSeguridad',
-  'estado', 'granel', 'unidadVenta', 'unidadesPorCaja', 'codigoCaja', 'precioCaja', 'costoCaja',
+  'granel', 'unidadVenta', 'unidadesPorCaja', 'codigoCaja', 'precioCaja', 'costoCaja',
 ];
 const CAMPOS_INVENTARIO = ['stockActual', 'stockMinimo', 'stockMaximo', 'ubicacion'];
 
@@ -77,6 +80,7 @@ const validarCodigoCaja = async (pymeId, codigoCaja, codigoUnidad, productoIdAct
   const choque = await prisma.producto.findFirst({
     where: {
       pymeId: Number(pymeId),
+      ...ACTIVO,
       ...(productoIdActual ? { id: { not: Number(productoIdActual) } } : {}),
       OR: [{ codigo: codigoCaja }, { codigoCaja }],
     },
@@ -100,7 +104,7 @@ const findOwned = async (id, user) => {
 
 const findEditable = async (id, user) => {
   const producto = await prisma.producto.findUnique({ where: { id: Number(id) }, include: { pyme: true } });
-  if (!producto) throw new ApiError(404, 'Producto no encontrado');
+  if (!producto || esInactivo(producto)) throw new ApiError(404, 'Producto no encontrado');
   await exigirCapacidadEnSede(user, producto, 'gestionarProductos');
   return producto;
 };
@@ -108,6 +112,7 @@ const findEditable = async (id, user) => {
 const list = async (user, { pymeId, sedeId, search } = {}) => {
   const where = {
     ...(await accesoWhere(user)),
+    ...ACTIVO,
     ...(pymeId ? { pymeId: Number(pymeId) } : {}),
     ...(sedeId ? { sedeId: Number(sedeId) } : {}),
     ...(search ? { nombre: { contains: search } } : {}),
@@ -214,7 +219,15 @@ const bulkCreate = async (user, { pymeId, sedeId: sedePedida, productos: filas }
             costoCaja: fila.costoCaja,
           })
         );
+      if (esGranel && !granel) throw new Error(`unidadVenta inválida para granel (usa ${UNIDADES_GRANEL.join(', ')})`);
       await validarCodigoCaja(pyme.id, codigoCaja, codigo);
+
+      // En el archivo, el stock y las ventas de un granel van en libras, litros…
+      // igual que en el formulario; se guardan en g/ml, y el precio de la venta
+      // por g/ml (como en facturas.service).
+      const factor = factorDeProducto({ granel, unidadVenta });
+      const enBase = (v) => (granel ? Math.round(v * factor) : v);
+      const cantidadVendida = Math.round(ventas * factor);
 
       const producto = await prisma.$transaction(async (tx) => {
         const creado = await tx.producto.create({
@@ -225,7 +238,7 @@ const bulkCreate = async (user, { pymeId, sedeId: sedePedida, productos: filas }
         });
 
         await tx.inventario.create({
-          data: { productoId: creado.id, sedeId, stockActual, stockMinimo },
+          data: { productoId: creado.id, sedeId, stockActual: enBase(stockActual), stockMinimo: enBase(stockMinimo) },
         });
 
         if (ventas > 0) {
@@ -234,9 +247,10 @@ const bulkCreate = async (user, { pymeId, sedeId: sedePedida, productos: filas }
               pymeId: pyme.id,
               sedeId,
               productoId: creado.id,
-              cantidad: Math.round(ventas),
-              precioUnitario: precioVenta,
-              costoUnitario: costo,
+              cantidad: cantidadVendida,
+              ...(granel ? { presentacion: 'GRANEL' } : {}),
+              precioUnitario: precioVenta / factor,
+              costoUnitario: costo / factor,
               total: precioVenta * ventas,
             },
           });
@@ -252,8 +266,8 @@ const bulkCreate = async (user, { pymeId, sedeId: sedePedida, productos: filas }
             producto,
             pyme,
             sede,
-            cantidad: Math.round(ventas),
-            precioUnitario: precioVenta,
+            cantidad: cantidadVendida,
+            precioUnitario: precioVenta / factor,
             fecha: new Date(),
           });
         } catch (err) {
@@ -322,7 +336,7 @@ const update = async (id, user, data) => {
       });
     }
     return tx.producto.update({
-      where: { id: producto.id },
+      where: { id: producto.id, ...ACTIVO }, // pudo eliminarse mientras se editaba
       data: { ...productoData, ...(cambiaDestino ? { pymeId, sedeId } : {}) },
     });
   });
@@ -331,16 +345,40 @@ const update = async (id, user, data) => {
   return { ...updated, margen: updated.precioVenta - updated.costo };
 };
 
+// El código es único en la PYME, también frente a los inactivos: se le agrega una
+// marca para que el original quede libre, como cuando el producto se borraba.
+const LARGO_CODIGO = 191;
+const codigoLiberado = ({ id, codigo }) => {
+  const marca = ` (eliminado ${id})`;
+  return codigo.slice(0, LARGO_CODIGO - marca.length) + marca;
+};
+
+const borrar = async ({ id }) => {
+  try {
+    await prisma.$transaction([
+      // Primero el inventario, igual que una venta: en otro orden se bloquean entre sí.
+      prisma.inventario.deleteMany({ where: { productoId: id } }),
+      prisma.prediccion.deleteMany({ where: { productoId: id } }),
+      prisma.producto.delete({ where: { id } }),
+    ]);
+    return true;
+  } catch (err) {
+    // Llave foránea: se vendió justo después de contar sus ventas. No se borró nada.
+    if (err.code === 'P2003') return false;
+    throw err;
+  }
+};
+
+// Sin ventas se borra. Con ventas se desactiva: borrarlas cambiaría los ingresos y
+// el margen ya registrados, y las facturas no cuadrarían con sus líneas.
 const remove = async (id, user) => {
   const producto = await findEditable(id, user);
-  await prisma.$transaction([
-    // Primero el inventario, igual que una venta: en otro orden se bloquean entre sí.
-    prisma.inventario.deleteMany({ where: { productoId: producto.id } }),
-    prisma.venta.deleteMany({ where: { productoId: producto.id } }),
-    prisma.prediccion.deleteMany({ where: { productoId: producto.id } }),
-    prisma.producto.delete({ where: { id: producto.id } }),
-  ]);
-  return producto;
+  const ventas = await prisma.venta.count({ where: { productoId: producto.id } });
+  if (!ventas && (await borrar(producto))) return producto;
+  return prisma.producto.update({
+    where: { id: producto.id, ...ACTIVO },
+    data: { estado: 'INACTIVO', codigo: codigoLiberado(producto) },
+  });
 };
 
 module.exports = { list, getById, create, bulkCreate, update, remove };
