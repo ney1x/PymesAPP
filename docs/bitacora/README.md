@@ -25,3 +25,4 @@ El repositorio es público: aquí no van contraseñas, tokens, datos de clientes
 | Fecha | Rama | Entrada |
 |---|---|---|
 | 2026-12-31 | `fix/seed-historial-motor` | [Predicciones vacías con los datos de demo](2026-12-31-seed-historial-motor.md) |
+| 2026-12-31 | `fix/registro-rol` | [El registro permitía elegir el rol](2026-12-31-registro-rol.md) |

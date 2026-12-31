@@ -7,6 +7,7 @@ const { sendResetCodeEmail, sendVerificationEmail } = require('../utils/mailer')
 
 const CODE_TTL_MS = 15 * 60 * 1000;
 const CODE_MAX_INTENTOS = 5;
+const ROL_REGISTRO = 'COMERCIANTE';
 
 // Codigo de 6 digitos, hasheado igual que una contraseña — nunca se guarda
 // en texto plano, se reusa tanto para reset de contraseña como verificacion
@@ -40,7 +41,9 @@ const toUserResponse = (user) => ({
 // No deja token ni cookie — la cuenta existe pero queda sin uso hasta que
 // se verifique el correo con el código (ver verifyEmail). Asi un bot no
 // puede generar cuentas en masa sin acceso real a una bandeja de entrada.
-const register = async ({ nombre, email, password, rol, telefono }) => {
+// El rol nunca sale del cuerpo de la petición: el registro es público y un
+// ADMIN global se salta los permisos de todas las PYMES.
+const register = async ({ nombre, email, password, telefono }) => {
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
     if (existing.emailVerificado) {
@@ -56,6 +59,7 @@ const register = async ({ nombre, email, password, rol, telefono }) => {
       data: {
         nombre,
         password: hashed,
+        rol: ROL_REGISTRO,
         telefono,
         verifCodeHash: hash,
         verifCodeExpiresAt: expiresAt,
@@ -74,7 +78,7 @@ const register = async ({ nombre, email, password, rol, telefono }) => {
       nombre,
       email,
       password: hashed,
-      rol,
+      rol: ROL_REGISTRO,
       telefono,
       verifCodeHash: hash,
       verifCodeExpiresAt: expiresAt,
