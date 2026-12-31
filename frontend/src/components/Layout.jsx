@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { IconBox, IconChart, IconUser, IconLogout, IconStore, IconTrendUp, IconGrid, IconAlert, IconInfo, IconUsers, IconMenu, IconClose, IconWallet, IconCheck } from './Icons';
+import { IconBox, IconChart, IconUser, IconLogout, IconStore, IconTrendUp, IconGrid, IconAlert, IconInfo, IconUsers, IconMenu, IconClose, IconWallet, IconCheck, IconMessageSquare } from './Icons';
 import { LogoMark } from './Brand';
 import { ChatWidget } from './ChatWidget';
 import NotificationBell from './NotificationBell';
@@ -23,6 +23,7 @@ const NAV_LEFT = [
 
 const NAV_RIGHT = [
   { to: '/alertas', label: 'Alertas', icon: IconAlert },
+  { to: '/lecciones', label: 'Lecciones', icon: IconMessageSquare, soloAdmin: true },
 ];
 
 export default function Layout() {
@@ -187,7 +188,7 @@ export default function Layout() {
         </div>
 
         <div className="rail-nav rail-nav-secondary">
-          {NAV_RIGHT.map((item) => (
+          {NAV_RIGHT.filter((item) => !item.soloAdmin || user?.rol === 'ADMIN').map((item) => (
             <NavLink
               key={item.to}
               to={item.to}

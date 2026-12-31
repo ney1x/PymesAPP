@@ -4,6 +4,7 @@ import { PymeFilterProvider } from './context/PymeFilterContext';
 import { NotificacionesProvider } from './context/NotificacionesContext';
 import ProtectedRoute from './routes/ProtectedRoute';
 import RequiereCapacidad from './routes/RequiereCapacidad';
+import SoloAdmin from './routes/SoloAdmin';
 import Layout from './components/Layout';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -20,6 +21,7 @@ import Notificaciones from './pages/Notificaciones';
 import Alertas from './pages/Alertas';
 import Perfil from './pages/Perfil';
 import About from './pages/About';
+import Lecciones from './pages/Lecciones';
 
 export default function App() {
   return (
@@ -56,6 +58,9 @@ export default function App() {
                   <Route path="/notificaciones" element={<Notificaciones />} />
                   <Route path="/alertas" element={<Alertas />} />
                   <Route path="/perfil" element={<Perfil />} />
+                  <Route element={<SoloAdmin />}>
+                    <Route path="/lecciones" element={<Lecciones />} />
+                  </Route>
                   <Route path="/about" element={<About />} />
                 </Route>
               </Route>

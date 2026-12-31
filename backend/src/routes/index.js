@@ -14,6 +14,7 @@ const invitacionesRoutes = require('./invitaciones.routes');
 const mensajesRoutes = require('./mensajes.routes');
 const notificacionesRoutes = require('./notificaciones.routes');
 const rendimientoRoutes = require('./rendimiento.routes');
+const leccionesRoutes = require('./lecciones.routes');
 const chatRoutes = require('../chat/chat.routes');
 
 const router = Router();
@@ -33,6 +34,7 @@ router.use('/invitaciones', invitacionesRoutes);
 router.use('/mensajes', mensajesRoutes);
 router.use('/notificaciones', notificacionesRoutes);
 router.use('/rendimiento', rendimientoRoutes);
+router.use('/lecciones', leccionesRoutes);
 router.use('/chat', chatRoutes);
 
 module.exports = router;
