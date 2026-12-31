@@ -11,7 +11,7 @@ const CANTIDAD = 4;
  * este archivo por una base vectorial.
  */
 function crearBuscador({ db = prisma, embeddings = obtenerEmbeddings() } = {}) {
-  async function buscar(pregunta, { cantidad = CANTIDAD, umbral = env.ragUmbral } = {}) {
+  async function buscar(pregunta, { cantidad = CANTIDAD, umbral = env.ragUmbral, signal } = {}) {
     const filas = await db.fragmento.findMany({
       where: { modelo: embeddings.modelo, lecciones: { some: { leccion: { estado: 'PUBLICADA' } } } },
       select: {
@@ -25,7 +25,7 @@ function crearBuscador({ db = prisma, embeddings = obtenerEmbeddings() } = {}) {
       },
     });
     if (!filas.length) return [];
-    const [consulta] = await embeddings.embed([pregunta], 'consulta');
+    const [consulta] = await embeddings.embed([pregunta], 'consulta', signal);
     const fragmentos = filas.map((f) => ({
       id: f.id, texto: f.texto, lecciones: f.lecciones.map((l) => l.leccion), vector: desdeBuffer(f.vector),
     }));
