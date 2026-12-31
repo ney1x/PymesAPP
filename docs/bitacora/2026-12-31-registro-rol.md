@@ -33,5 +33,5 @@ La validación de la ruta admitía `COMERCIANTE` y `ADMIN`, y `register` guardab
 
 ## Pendiente
 
-- Revisar en cada instalación los usuarios ADMIN que ya existan: el arreglo no cambia cuentas verificadas.
+- Revisar en cada instalación todos los usuarios ADMIN que ya existan, verificados o no: el arreglo no cambia las cuentas guardadas, salvo que se vuelva a registrar un correo sin verificar.
 - El rol viaja en el token de sesión, que dura 7 días por defecto. Quitar el rol en la base no afecta a una sesión abierta hasta que caduque.
