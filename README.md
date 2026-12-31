@@ -317,7 +317,7 @@ Primer despliegue:
 docker compose up -d --build
 ```
 
-Al iniciar: el contenedor `ollama` descarga el modelo `qwen3:8b` (una sola vez; se conserva en el volumen `ollama_data` entre reinicios), y el contenedor `backend` aplica el esquema de Prisma y siembra datos de ejemplo automáticamente (`npx prisma db push && npm run seed`) antes de arrancar. No se requieren pasos manuales adicionales.
+Al iniciar: el contenedor `ollama` descarga los modelos `qwen3:8b` y `qwen3-embedding:0.6b` (una sola vez; se conservan en el volumen `ollama_data` entre reinicios), y el contenedor `backend` aplica el esquema de Prisma y siembra datos de ejemplo automáticamente (`npx prisma db push && npm run seed`) antes de arrancar. No se requieren pasos manuales adicionales.
 
 ---
 
@@ -348,6 +348,8 @@ Variables de entorno relevantes para el asistente conversacional (`backend/.env`
 | `LLM_PROVIDER` | `ollama` | Único proveedor soportado actualmente |
 | `OLLAMA_URL` | `http://ollama:11434/v1` | Endpoint de Ollama (compatible OpenAI). Fuera de Docker usar `http://localhost:11434/v1` |
 | `OLLAMA_MODEL` | `qwen2.5:3b` | En Docker Compose se sobreescribe a `qwen3:8b` |
+| `EMBEDDING_PROVIDER` | `ollama` | `simulado` permite desarrollar las lecciones del asistente sin Ollama |
+| `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | Modelo que convierte lecciones y preguntas en vectores. Cambiarlo reindexa todo |
 
 Para desarrollo local fuera de Docker se necesita una instancia de Ollama corriendo con el modelo correspondiente ya descargado (`ollama pull qwen3:8b`).
 

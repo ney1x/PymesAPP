@@ -34,7 +34,7 @@ services:
       - ollama_data:/root/.ollama
     ports:
       - "${OLLAMA_HOST_PORT:-11434}:11434"
-    entrypoint: ["/bin/sh", "-c", "ollama serve & sleep 15 && ollama pull qwen3:8b && wait"]
+    entrypoint: ["/bin/sh", "-c", "ollama serve & sleep 15 && ollama pull qwen3:8b && { ollama pull qwen3-embedding:0.6b || echo 'No se pudo descargar el modelo de embeddings'; } && wait"]
 
   backend:
     build: ./backend
@@ -56,6 +56,8 @@ services:
       LLM_PROVIDER: "ollama"
       OLLAMA_URL: "http://ollama:11434/v1"
       OLLAMA_MODEL: "qwen3:8b"
+      EMBEDDING_PROVIDER: "${EMBEDDING_PROVIDER:-ollama}"
+      EMBEDDING_MODEL: "${EMBEDDING_MODEL:-qwen3-embedding:0.6b}"
       GMAIL_USER: "${GMAIL_USER}"
       GMAIL_APP_PASSWORD: "${GMAIL_APP_PASSWORD}"
     command: >
