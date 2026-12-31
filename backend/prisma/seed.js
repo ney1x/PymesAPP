@@ -1,5 +1,6 @@
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
+const { completarHistorial } = require('../src/lib/motorHistorial');
 
 const prisma = new PrismaClient();
 
@@ -188,6 +189,15 @@ async function seedMovimientos(comercianteId) {
   }
   // El stock del seed es la foto "actual"; no se reconstruye desde este
   // historial de ventas ficticio (una app real tampoco lo hace).
+  }
+
+  // Estas ventas no pasan por la API, así que el motor de predicción no las
+  // conoce. Si falla no se detiene el seed: la app funciona sin predicciones.
+  try {
+    const series = await completarHistorial(pyme.id, prisma);
+    if (series > 0) console.log(`Motor: historial de ${series} productos listo para predecir.`);
+  } catch (err) {
+    console.error('[motor] No se pudo llenar el historial de demo:', err.message);
   }
 
   if (yaHayGastos > 0) {

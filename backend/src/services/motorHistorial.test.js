@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PrismaClient } = require('@prisma/client');
 const principal = require('../lib/prisma');
-const { reasignarHistorial } = require('../lib/motorHistorial');
+const { completarHistorial, reasignarHistorial } = require('../lib/motorHistorial');
 
 const BASE = `pymes_test_motor_${process.pid}`;
 const TABLAS = ['pyme', 'sede', 'producto', 'venta', 'productos', 'bodegas', 'precios', 'ventas'];
@@ -149,4 +149,36 @@ conMysql('si una serie falla queda como estaba, las demás siguen y se reintenta
   assert.deepEqual(await series(), ['A 5 1: 1', 'producto-2 pyme-5 1: 2']);
   await reasignarHistorial(db);
   assert.deepEqual(await series(), ['producto-1 pyme-5 1: 1', 'producto-2 pyme-5 1: 2']);
+});
+
+conMysql('completar llena las series vacías con las ventas de la app, solo las de esa PYME, y repetirlo no suma de más', async () => {
+  await pyme(1); await pyme(2); await sede(6, 1);
+  const a = await producto(1, 1, null, 'A');
+  const b = await producto(2, 1, 6, 'B');
+  await venta(a, 3, 1);
+  await venta(a, 1, 1, { presentacion: 'CAJA', factorPresentacion: 6 });
+  await venta(b, 4, 2);
+  await venta(await producto(3, 2, null, 'C'), 9, 1);
+  const esperado = ['producto-1 pyme-1 1: 9', 'producto-2 pyme-1-sede-6 2: 4'];
+  assert.equal(await completarHistorial(1, db), 2);
+  assert.deepEqual(await series(), esperado);
+  assert.equal(await completarHistorial(1, db), 0);
+  assert.deepEqual(await series(), esperado);
+});
+
+conMysql('completar no toca una serie que ya tiene historial', async () => {
+  await pyme(1);
+  await venta(await producto(1, 1, null, 'A'), 3, 1);
+  await vieja('producto-1', 'pyme-1', 1, 50);
+  assert.equal(await completarHistorial(1, db), 0);
+  assert.deepEqual(await series(), ['producto-1 pyme-1 1: 50']);
+});
+
+conMysql('completar pasa antes el historial con claves viejas, para no contarlo dos veces', async () => {
+  await pyme(5);
+  await venta(await producto(1, 5, null, 'ARZ'), 3, 1);
+  await vieja('ARZ', '5', 1, 3);
+  assert.equal(await completarHistorial(5, db), 0);
+  await reasignarHistorial(db);
+  assert.deepEqual(await series(), ['producto-1 pyme-5 1: 3']);
 });
