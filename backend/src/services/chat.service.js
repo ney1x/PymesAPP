@@ -1353,7 +1353,7 @@ function formatearVentasPeriodo(total, periodo) {
 
 function formatearResultadoTool(toolName, result, params = {}) {
   if (!result?.success) {
-    if (result?.sinPermiso) return result.mensaje;
+    if (result?.sinPermiso || result?.faltaDato) return result.mensaje;
     if (result?.error) return MENSAJE_ERROR;
     if (result?.ambiguous) {
       return `${result.mensaje} Opciones: ${result.opciones.join(', ')}. Indica cuál necesitas.`;
@@ -1494,6 +1494,36 @@ function formatearResultadoTool(toolName, result, params = {}) {
 
   return null;
 }
+
+// Tope de los textos que escribe el modelo o que se le pasan como dato.
+const MAX_TEXTO = 100;
+const MAX_ENTERO = 365;
+
+// Devuelve el valor ya limpio, o undefined si no cumple lo que declara la
+// herramienta: descartado, la herramienta usa su valor por defecto.
+function validarArgumento(valor, esquema) {
+  if (esquema.type === 'string') {
+    const texto = typeof valor === 'string' ? valor.trim() : '';
+    return texto && texto.length <= MAX_TEXTO ? texto : undefined;
+  }
+  if (esquema.type === 'integer') {
+    // Los modelos pequeños suelen mandar el número como texto: "7".
+    const numero = typeof valor === 'string' && /^\d+$/.test(valor) ? Number(valor) : valor;
+    const minimo = esquema.minimum ?? 1;
+    const maximo = esquema.maximum ?? MAX_ENTERO;
+    return Number.isInteger(numero) && numero >= minimo && numero <= maximo ? numero : undefined;
+  }
+  return undefined;
+}
+
+// El nombre de un producto lo escribe cualquier empleado: se le quita todo lo
+// que permita salir del delimitador o aparentar un mensaje aparte.
+const nombreComoDato = (nombre) => String(nombre)
+  .replace(/["“”«»]/g, "'")
+  .replace(/[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+  .replace(/\s+/g, ' ')
+  .trim()
+  .slice(0, MAX_TEXTO);
 
 const INTENCIONES_SIN_DATOS = new Set(['unknown', 'greeting', 'help', 'conversational']);
 const esConsultaDeDatos = (mensaje) => !INTENCIONES_SIN_DATOS.has(detectarIntencion(mensaje));
@@ -1680,13 +1710,14 @@ class ChatService {
    * responde con una aclaracion generica real, nunca con texto de Ollama
    * sin verificar contra la tool correspondiente.
    */
-  async _resolverConLLM(user, mensaje, signal) {
+  async _resolverConLLM(user, mensaje, signal, { hayRespaldo = false } = {}) {
     const ollamaStartedAt = Date.now();
     const lastContext = this.productContext.get(user.id);
     const messages = [{ role: 'system', content: SYSTEM_PROMPT }];
     if (lastContext?.nombre) {
-      const sobreQue = lastContext.intent ? ` (sobre ${lastContext.intent})` : '';
-      messages.push({ role: 'system', content: `Contexto: el ultimo producto que el usuario consulto fue "${lastContext.nombre}"${sobreQue}.` });
+      const sobreQue = lastContext.intent ? ` (tema: ${lastContext.intent})` : '';
+      // Rol 'user' y delimitado: es un dato, no puede pesar como instrucción.
+      messages.push({ role: 'user', content: `<contexto>ultimo producto consultado: "${nombreComoDato(lastContext.nombre)}"${sobreQue}</contexto>` });
     }
     messages.push({ role: 'user', content: mensaje });
 
@@ -1712,6 +1743,9 @@ class ChatService {
     const toolStartedAt = Date.now();
     const result = await this._ejecutarTool(toolCall, user);
     const toolMs = Date.now() - toolStartedAt;
+
+    // El modelo omitió un dato que el propio mensaje ya trae: responde el flujo normal.
+    if (result.faltaDato && hayRespaldo) return null;
 
     const respuesta = formatearResultadoTool(toolName, result, params);
     console.log(`[CHAT][LLM_RESOLVER] tool_ms=${toolMs}ms total=${ollamaMs + toolMs}ms (ollama=${ollamaMs}ms + tool=${toolMs}ms)`);
@@ -1893,7 +1927,10 @@ class ChatService {
     const intentoOllamaJustificado = interpretation.intent === 'STOCK' || interpretation.intent === 'UNKNOWN';
     console.log(`[CHAT][TIMING] regex_guess=${interpretation.intent} ollamaSkipped=${!intentoOllamaJustificado} razon=${intentoOllamaJustificado ? 'stock_o_ambiguo' : 'intencion_ya_resuelta_por_regex'}`);
 
-    const resueltoConLLM = intentoOllamaJustificado ? await this._resolverConLLM(user, mensaje, signal) : null;
+    const hayRespaldo = interpretation.intent === 'STOCK' && Boolean(interpretation.productName);
+    const resueltoConLLM = intentoOllamaJustificado
+      ? await this._resolverConLLM(user, mensaje, signal, { hayRespaldo })
+      : null;
     if (resueltoConLLM) {
       this._saveDirectExchange(user.id, mensaje, resueltoConLLM);
       console.log(`[CHAT] total=${Date.now() - requestStartedAt}ms (via LLM_RESOLVER)`);
@@ -2047,10 +2084,16 @@ class ChatService {
       return { success: false, error: 'herramienta_desconocida' };
     }
     const handler = TOOL_MAP[name];
+    const args = this._parseToolArguments(toolCall);
+    const { required } = TOOL_DEFINITIONS.find((t) => t.function.name === name).function.parameters;
+    if (required.some((k) => !Object.hasOwn(args, k))) {
+      // Hoy el único obligatorio es `producto`.
+      return { success: false, faltaDato: true, mensaje: '¿De qué producto quieres la información? Dime su nombre.' };
+    }
 
     try {
       // `user` va al final: es el autenticado y nada del modelo puede pisarlo.
-      return await handler({ ...this._parseToolArguments(toolCall), user });
+      return await handler({ ...args, user });
     } catch (err) {
       console.error(`[chat] Error en tool ${name}:`, err);
       return { success: false, error: 'fallo_interno' };
@@ -2058,12 +2101,12 @@ class ChatService {
   }
 
   // Los argumentos los escribe el modelo a partir del mensaje del usuario: no
-  // son de confianza. Solo pasan los parámetros declarados en la herramienta;
-  // `user`, `pymeId` o cualquier otro campo inventado se descarta.
+  // son de confianza. Solo pasan los parámetros declarados en la herramienta y
+  // con el tipo declarado; `user`, `pymeId` o cualquier otro campo se descarta.
   _parseToolArguments(toolCall) {
     const { name, arguments: args } = toolCall.function;
     const definicion = TOOL_DEFINITIONS.find((t) => t.function.name === name);
-    const declarados = Object.keys(definicion?.function.parameters.properties ?? {});
+    const declarados = Object.entries(definicion?.function.parameters.properties ?? {});
     let recibidos;
     try {
       recibidos = JSON.parse(args || '{}') ?? {};
@@ -2071,7 +2114,10 @@ class ChatService {
       return {};
     }
     return Object.fromEntries(
-      declarados.filter((k) => Object.hasOwn(recibidos, k)).map((k) => [k, recibidos[k]])
+      declarados
+        .filter(([k]) => Object.hasOwn(recibidos, k))
+        .map(([k, esquema]) => [k, validarArgumento(recibidos[k], esquema)])
+        .filter(([, valor]) => valor !== undefined)
     );
   }
 

@@ -26,4 +26,14 @@ const forgotPasswordLimiter = rateLimit({ ...baseOptions, max: 5 });
 const resetPasswordLimiter = rateLimit({ ...baseOptions, max: 5, skipSuccessfulRequests: true });
 const verifyEmailLimiter = rateLimit({ ...baseOptions, max: 5, skipSuccessfulRequests: true });
 
-module.exports = { registerLimiter, loginLimiter, forgotPasswordLimiter, resetPasswordLimiter, verifyEmailLimiter };
+// Chat: cada mensaje puede ocupar al modelo. Cuenta por usuario y no por IP,
+// porque varios empleados comparten la red del local; va después de authenticate.
+const chatLimiter = rateLimit({
+  ...baseOptions,
+  windowMs: 60 * 1000,
+  max: 20,
+  keyGenerator: (req) => `usuario:${req.user.id}`,
+  message: { ok: false, message: 'Enviaste demasiados mensajes. Espera un minuto e inténtalo de nuevo.' },
+});
+
+module.exports = { registerLimiter, loginLimiter, forgotPasswordLimiter, resetPasswordLimiter, verifyEmailLimiter, chatLimiter };

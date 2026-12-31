@@ -1,18 +1,27 @@
 const chatService = require('../services/chat.service');
 const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middlewares/auth.middleware');
+const { chatLimiter } = require('../middlewares/rateLimit.middleware');
+const ApiError = require('../utils/ApiError');
 const { Router } = require('express');
+
+// Una pregunta sobre el inventario cabe de sobra; un texto largo solo ocupa al modelo.
+const MAX_MENSAJE = 500;
 
 const router = Router();
 router.use(authenticate);
 
 router.post(
   '/',
+  chatLimiter,
   asyncHandler(async (req, res) => {
     const requestStartedAt = Date.now();
     const { mensaje } = req.body;
     if (!mensaje || typeof mensaje !== 'string') {
-      return res.status(400).json({ ok: false, error: 'Mensaje requerido' });
+      throw new ApiError(400, 'Mensaje requerido');
+    }
+    if (mensaje.length > MAX_MENSAJE) {
+      throw new ApiError(400, `El mensaje es muy largo: máximo ${MAX_MENSAJE} caracteres.`);
     }
 
     // Si el cliente cierra la conexion (timeout, navegador cerrado, retry
