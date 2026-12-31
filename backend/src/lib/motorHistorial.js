@@ -11,6 +11,7 @@
 const { Prisma } = require('@prisma/client');
 const prisma = require('./prisma');
 const { registrarProducto, toDateOnly } = require('./iaSync');
+const { claveMotor } = require('./motor.util');
 
 const LOTE = 500;
 
@@ -121,4 +122,33 @@ const reasignarHistorial = async (db = prisma) => {
   return resultado;
 };
 
-module.exports = { reasignarHistorial };
+/**
+ * Llena las series vacías del motor con las ventas de la app de una PYME, y
+ * devuelve cuántas llenó. Es para ventas creadas sin pasar por la API, como las
+ * del seed: el motor no se entera de ellas. Las series con historial no se tocan.
+ */
+const completarHistorial = async (pymeId, db = prisma) => {
+  // Lo guardado con claves viejas va primero: si se moviera después, se sumaría
+  // a lo que se llena aquí.
+  const { fallidas } = await reasignarHistorial(db);
+  if (fallidas) return 0;
+
+  const duenos = await db.venta.findMany({
+    where: { pymeId },
+    distinct: ['productoId', 'sedeId'],
+    select: { productoId: true, pymeId: true, sedeId: true },
+  });
+  let completadas = 0;
+  for (const dueno of duenos) {
+    const { itemId, storeId } = claveMotor({ id: dueno.productoId, ...dueno });
+    const guardadas = await db.$queryRaw`
+      SELECT 1 FROM ventas WHERE item_id = ${itemId} AND store_id = ${storeId} LIMIT 1
+    `;
+    if (guardadas.length) continue;
+    await db.$transaction((tx) => rehacer(tx, dueno), { timeout: 60000 });
+    completadas += 1;
+  }
+  return completadas;
+};
+
+module.exports = { completarHistorial, reasignarHistorial };
