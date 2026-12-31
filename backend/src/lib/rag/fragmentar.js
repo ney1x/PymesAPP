@@ -5,14 +5,16 @@
 const VERSION = 1;
 const MAXIMO = 1200;
 const SOLAPE = 200;
-const CUERPO_MINIMO = 100;
+const CABEZA_MAXIMA = 300;
 const ENCABEZADO = /^#{1,6}\s+\S/;
 
 function secciones(texto) {
   const lista = [{ encabezado: [], cuerpo: [] }];
+  let enCodigo = false;
   for (const linea of texto.split('\n')) {
     let actual = lista[lista.length - 1];
-    if (ENCABEZADO.test(linea)) {
+    if (/^\s*```/.test(linea)) enCodigo = !enCodigo;
+    if (!enCodigo && ENCABEZADO.test(linea)) {
       // Un encabezado sin texto da contexto a la sección que sigue.
       if (actual.cuerpo.join('').trim()) {
         actual = { encabezado: [], cuerpo: [] };
@@ -26,15 +28,23 @@ function secciones(texto) {
   }
   return lista
     .map((s) => ({ encabezado: s.encabezado.join('\n'), cuerpo: s.cuerpo.join('\n').trim() }))
+    // Un encabezado final sin texto, o uno desmedido, se trata como texto: no se pierde.
+    .map((s) => (s.cuerpo && s.encabezado.length <= CABEZA_MAXIMA
+      ? s
+      : { encabezado: '', cuerpo: `${s.encabezado}\n${s.cuerpo}`.trim() }))
     .filter((s) => s.cuerpo);
 }
 
-// Corta tras cada frase o salto de línea; "1. " no cuenta como fin de frase.
+// Corta tras cada frase o salto de línea; "1. " no cuenta como fin de frase. Lo que
+// no cabe se corta por caracteres completos, que ocupan hasta 2 unidades de largo.
 function unidades(cuerpo, espacio) {
   return cuerpo
     .split(/(?<=[^\d\s][.!?]\s|\n)/)
-    .flatMap((u) => (u.length <= espacio ? [u] : u.match(new RegExp(`.{1,${espacio}}`, 'gsu'))));
+    .flatMap((u) => (u.length <= espacio ? [u] : u.match(new RegExp(`.{1,${Math.floor(espacio / 2)}}`, 'gsu'))));
 }
+
+// Final de un texto, desde el inicio de una palabra.
+const cola = (texto, n) => (n > 0 ? texto.slice(-n).match(/\s(\S.*)$/s)?.[1] ?? '' : '');
 
 const largo = (partes) => partes.reduce((n, p) => n + p.length, 0);
 
@@ -44,8 +54,11 @@ function dividir(cuerpo, espacio, solape) {
   let actual = [];
   for (const unidad of unidades(cuerpo, espacio)) {
     if (actual.length && largo(actual) + unidad.length > espacio) {
-      trozos.push(actual.join('').trim());
-      while (actual.length && (largo(actual) > solape || largo(actual) + unidad.length > espacio)) actual.shift();
+      const texto = actual.join('');
+      trozos.push(texto.trim());
+      const cabe = Math.min(solape, espacio - unidad.length);
+      while (actual.length && largo(actual) > cabe) actual.shift();
+      if (!actual.length) actual = [cola(texto, cabe)].filter(Boolean);
     }
     actual.push(unidad);
   }
@@ -59,8 +72,7 @@ function fragmentar(titulo, contenido, { maximo = MAXIMO, solape = SOLAPE } = {}
     // El título solo entra donde no hay encabezado: así una sección repetida da
     // el mismo fragmento en todas las lecciones.
     const cabeza = encabezado || `# ${titulo}`;
-    const espacio = Math.max(CUERPO_MINIMO, maximo - cabeza.length - 1);
-    return dividir(cuerpo, espacio, solape).map((t) => `${cabeza}\n${t}`);
+    return dividir(cuerpo, maximo - cabeza.length - 1, solape).map((t) => `${cabeza}\n${t}`);
   });
   return [...new Set(fragmentos)];
 }

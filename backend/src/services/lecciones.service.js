@@ -34,6 +34,8 @@ function crearLecciones({ db = prisma, alCambiar = () => obtenerIndexador().desp
 
   async function actualizar(id, cambios) {
     const leccion = await db.$transaction(async (tx) => {
+      // Bloquea la fila: una edición simultánea no debe reponer el estado que leyó antes.
+      await tx.$queryRaw`SELECT id FROM leccion WHERE id = ${id} FOR UPDATE`;
       const actual = await existente(tx, id);
       const { titulo = actual.titulo, contenido = actual.contenido, estado = actual.estado } = cambios;
       const guardada = await tx.leccion.update({

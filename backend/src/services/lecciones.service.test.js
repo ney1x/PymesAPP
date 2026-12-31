@@ -209,3 +209,31 @@ conMysql('valida los datos, ignora campos ajenos y avisa tras cada cambio', asyn
   await lecciones.eliminar(l.id);
   assert.equal(avisos, 3);
 });
+
+conMysql('retirar y editar a la vez no vuelve a publicar la lección', async () => {
+  const { lecciones } = armar();
+  for (let i = 0; i < 20; i += 1) {
+    const l = await lecciones.crear(publicada('A', 'x'));
+    await Promise.all([
+      lecciones.actualizar(l.id, { estado: 'BORRADOR' }),
+      lecciones.actualizar(l.id, { contenido: 'y' }),
+    ]);
+    const { estado, contenido } = await leer(l.id);
+    assert.deepEqual([estado, contenido], ['BORRADOR', 'y']);
+  }
+});
+
+conMysql('si todas fallan la pasada termina aunque ya haya vencido el plazo', async () => {
+  let intentos = 0;
+  const { lecciones, indexador, avanzar } = armar({
+    antes: async () => {
+      intentos += 1;
+      avanzar(2 * 60 * 60_000);
+      if (intentos < 10) throw new Error('Ollama caído');
+    },
+  });
+  await lecciones.crear(publicada('A', 'x'));
+  await lecciones.crear(publicada('B', 'y'));
+  await indexador.procesarPendientes();
+  assert.equal(intentos, 2);
+});

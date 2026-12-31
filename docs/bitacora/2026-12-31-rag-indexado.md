@@ -33,8 +33,13 @@ No es un fallo: el chat se diseñó para responder solo con el resultado de sus 
 
 ## Pruebas
 
-- 26 pruebas nuevas, escritas antes del código. Las de indexado usan un MySQL real.
-- Suite del backend: 286 de 286, en un MySQL desechable.
+- 32 pruebas nuevas, cada una vista fallar antes de su cambio. Las de indexado usan un MySQL real.
+- Suite del backend: 292 de 292, en un MySQL desechable.
+- Una verificación independiente encontró fallos en la primera versión, ya corregidos y con prueba:
+  - Retirar y editar una lección a la vez podía volver a publicarla (12 de 30 intentos). Ahora la edición bloquea la fila.
+  - Las frases de más de 200 caracteres quedaban sin solapamiento.
+  - Se perdían los encabezados finales sin texto y parte de los desmedidos; un `#` dentro de un bloque de código abría sección.
+  - Con muchas lecciones fallando por tiempo agotado, la pasada no terminaba.
 - Arranque real con embeddings simulados: una lección insertada en la base quedó indexada sola, con sus dos fragmentos.
 - **No probado:** el modelo `qwen3-embedding:0.6b` real. Este equipo no tiene Ollama.
 
@@ -42,3 +47,5 @@ No es un fallo: el chat se diseñó para responder solo con el resultado de sus 
 
 - Búsqueda y evaluación, integración con el chat y pantalla de administración.
 - Probar con el modelo real en el equipo con GPU.
+- Una tabla larga se divide sin repetir su cabecera.
+- Con varios procesos del backend puede haber fallos pasajeros de indexado, que el reintento corrige. Hoy solo corre uno.

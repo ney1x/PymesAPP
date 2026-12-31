@@ -74,23 +74,26 @@ function crearIndexador({ db = prisma, embeddings = obtenerEmbeddings(), ahora =
   }
 
   // Vuelve a consultar hasta que no quede ninguna: así recoge las que se editaron
-  // durante el cálculo. Las que fallan salen de la consulta por su plazo.
+  // durante el cálculo. Si todas fallan, para: seguirá la próxima revisión.
   async function pasada() {
-    let lote = await pendientes();
-    while (lote.length) {
-      for (const leccion of lote) {
+    let avanzo;
+    do {
+      avanzo = false;
+      for (const leccion of await pendientes()) {
         try {
           await indexar(leccion);
+          avanzo = true;
         } catch (err) {
           await anotarFallo(leccion, err);
         }
       }
-      lote = await pendientes();
-    }
+    } while (avanzo);
     await db.fragmento.deleteMany({ where: { lecciones: { none: {} } } });
   }
 
-  // Una sola pasada a la vez por proceso; un aviso durante la pasada pide otra.
+  // Una sola pasada a la vez por proceso; un aviso durante la pasada pide otra. Con
+  // varios procesos los datos no se corrompen, pero puede haber fallos pasajeros que
+  // el reintento corrige; si se escala el backend, conviene un bloqueo en la base.
   let enCurso = null;
   let repetir = false;
   function procesarPendientes() {
