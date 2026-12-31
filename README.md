@@ -350,6 +350,7 @@ Variables de entorno relevantes para el asistente conversacional (`backend/.env`
 | `OLLAMA_MODEL` | `qwen2.5:3b` | En Docker Compose se sobreescribe a `qwen3:8b` |
 | `EMBEDDING_PROVIDER` | `ollama` | `simulado` permite desarrollar las lecciones del asistente sin Ollama |
 | `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | Modelo que convierte lecciones y preguntas en vectores. Cambiarlo reindexa todo |
+| `RAG_UMBRAL` | `0.5` | Similitud mínima (0 a 1) para usar una lección. `npm run rag:evaluar -- <carpeta>` sugiere el valor |
 
 Para desarrollo local fuera de Docker se necesita una instancia de Ollama corriendo con el modelo correspondiente ya descargado (`ollama pull qwen3:8b`).
 
