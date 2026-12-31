@@ -17,6 +17,11 @@ reasignarHistorial()
   .finally(() => {
     server = app.listen(port, () => {
       console.log(`[backend] API escuchando en http://localhost:${port} (${nodeEnv})`);
-      obtenerIndexador().arrancar();
+      // Indexar es auxiliar: una configuración inválida no debe tumbar la API.
+      try {
+        obtenerIndexador().arrancar();
+      } catch (err) {
+        console.error('[rag] Indexador desactivado:', err.message);
+      }
     });
   });

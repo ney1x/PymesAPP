@@ -41,6 +41,7 @@ No es un fallo: el chat se diseñó para responder solo con el resultado de sus 
   - Se perdían los encabezados finales sin texto y parte de los desmedidos; un `#` dentro de un bloque de código abría sección.
   - Con muchas lecciones fallando por tiempo agotado, la pasada no terminaba.
 - Arranque real con embeddings simulados: una lección insertada en la base quedó indexada sola, con sus dos fragmentos.
+- La revisión de Gentle AI aprobó el cambio sin bloqueantes. De sus avisos se corrigieron dos: un `EMBEDDING_PROVIDER` inválido tumbaba la API al arrancar (reproducido y comprobado), y una descarga fallida del modelo de embeddings detenía Ollama.
 - **No probado:** el modelo `qwen3-embedding:0.6b` real. Este equipo no tiene Ollama.
 
 ## Pendiente
