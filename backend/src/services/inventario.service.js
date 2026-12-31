@@ -6,6 +6,7 @@ const {
 const { ocultarCosto } = require('./permisos');
 const { registrarStock } = require('../lib/stockDiario.util');
 const { factorBase } = require('../lib/unidades.util');
+const { ACTIVO, esInactivo } = require('../lib/productoActivo.util');
 
 const list = async (user, { alertas, pymeId, sedeId } = {}) => {
   const inventarios = await prisma.inventario.findMany({
@@ -13,6 +14,7 @@ const list = async (user, { alertas, pymeId, sedeId } = {}) => {
       ...(await accesoWhere(user, 'producto')),
       // El filtro se suma (AND) al acceso. Manda la sede actual del producto.
       producto: {
+        ...ACTIVO,
         ...(pymeId ? { pymeId: Number(pymeId) } : {}),
         ...(sedeId ? { sedeId: Number(sedeId) } : {}),
       },
@@ -59,7 +61,7 @@ const update = async (id, user, data) => {
     include: { producto: true },
   });
 
-  if (!inventario) throw new ApiError(404, 'Inventario no encontrado');
+  if (!inventario || esInactivo(inventario.producto)) throw new ApiError(404, 'Inventario no encontrado');
   await exigirCapacidadEnSede(user, inventario.producto, 'modificarInventario');
 
   const datos = {
@@ -121,7 +123,7 @@ const crearAjuste = async (user, { productoId, motivo, cantidad, stockContado, n
     where: { productoId: Number(productoId) },
     include: { producto: true },
   });
-  if (!inventario) throw new ApiError(404, 'Inventario no encontrado para el producto');
+  if (!inventario || esInactivo(inventario.producto)) throw new ApiError(404, 'Inventario no encontrado para el producto');
   await exigirCapacidadEnSede(user, inventario.producto, 'modificarInventario');
 
   // La condición va en el mismo UPDATE, como en las ventas: una merma necesita que
@@ -184,7 +186,7 @@ const ajustarStock = async (productoId, cantidad, user) => {
     include: { producto: true },
   });
 
-  if (!inventario) throw new ApiError(404, 'Inventario no encontrado para el producto');
+  if (!inventario || esInactivo(inventario.producto)) throw new ApiError(404, 'Inventario no encontrado para el producto');
   await exigirCapacidadEnSede(user, inventario.producto, 'modificarInventario');
 
   const actualizado = await prisma.inventario.update({

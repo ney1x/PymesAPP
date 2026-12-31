@@ -9,6 +9,7 @@ const { alcanceConCapacidad } = require('./acceso.util');
 const { exigirCapacidad } = require('./permisos');
 const { factorBase } = require('../lib/unidades.util');
 const { fechaLocal, registrarStock } = require('../lib/stockDiario.util');
+const { ACTIVO } = require('../lib/productoActivo.util');
 const R = require('../lib/rendimiento.util');
 
 const DIAS_POR_DEFECTO = 30;
@@ -43,7 +44,7 @@ const get = async (user, { pymeId, desde, hasta, detalle } = {}) => {
       where: alcance,
       select: {
         id: true, nombre: true, codigo: true, categoria: true, precioVenta: true, costo: true,
-        granel: true, unidadVenta: true,
+        granel: true, unidadVenta: true, estado: true,
       },
     }),
     prisma.venta.findMany({
@@ -55,7 +56,7 @@ const get = async (user, { pymeId, desde, hasta, detalle } = {}) => {
       orderBy: { fecha: 'asc' },
     }),
     prisma.prediccion.findMany({
-      where: { producto: alcance, createdAt: { gte: inicio, lte: ahora } },
+      where: { producto: { ...alcance, ...ACTIVO }, createdAt: { gte: inicio, lte: ahora } },
       select: { productoId: true, createdAt: true, demandaPredicha: true, horizonteDias: true, metodo: true },
     }),
     prisma.stock_diario.findMany({
@@ -73,6 +74,10 @@ const get = async (user, { pymeId, desde, hasta, detalle } = {}) => {
     }),
   ]);
 
+  // Las ventas y la merma de un producto eliminado siguen contando. Su stock y sus
+  // predicciones no: desde que se retiró, no venderlo no es quedarse sin existencias
+  // ni un error del pronóstico.
+  const activos = productos.filter((p) => p.estado === ACTIVO.estado);
   const nombres = Object.fromEntries(productos.map((p) => [p.id, p.nombre]));
   const ventas = ventasRaw.map((v) => ({
     ...v,
@@ -82,7 +87,7 @@ const get = async (user, { pymeId, desde, hasta, detalle } = {}) => {
 
   const pronostico = R.evaluarPronosticos({ predicciones: prediccionesRaw, ventas, ahora, nombres });
   const stock = R.stockPorDia({
-    registros: registrosStock, productoIds: productos.map((p) => p.id), desde: diaDesde, hasta: diaHasta,
+    registros: registrosStock, productoIds: activos.map((p) => p.id), desde: diaDesde, hasta: diaHasta,
   });
   const inventario = R.indicadoresInventario({
     productos: productos.map((p) => ({ id: p.id, nombre: p.nombre, precioBase: precioPorUnidadBase(p) })),
@@ -138,7 +143,7 @@ const get = async (user, { pymeId, desde, hasta, detalle } = {}) => {
     uso: {
       ventasRegistradas: ventas.length,
       diasConVentas,
-      productos: productos.length,
+      productos: activos.length,
       ajustesRegistrados: ajustesRaw.length,
       prediccionesGeneradas: prediccionesRaw.length,
     },
@@ -191,7 +196,7 @@ const iniciarPiloto = async (user, { pymeId } = {}) => {
     where: { id: Number(pymeId) },
     data: { pilotoInicio: new Date() },
   });
-  const productos = await prisma.producto.findMany({ where: { pymeId: pyme.id }, select: { id: true } });
+  const productos = await prisma.producto.findMany({ where: { pymeId: pyme.id, ...ACTIVO }, select: { id: true } });
   await registrarStock(prisma, productos.map((p) => p.id));
   return { pilotoInicio: pyme.pilotoInicio, productos: productos.length };
 };

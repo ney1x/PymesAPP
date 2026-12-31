@@ -3,6 +3,7 @@ const { alcanceConCapacidad } = require('./acceso.util');
 const { pymeIdsConCapacidad } = require('./permisos');
 const gastosService = require('./gastos.service');
 const ventasAgregadas = require('../lib/ventasAgregadas');
+const { ACTIVO } = require('../lib/productoActivo.util');
 const { agruparPorPeriodo, DIA_MS } = require('../lib/series.util');
 const { resolverRango } = require('../lib/periodo.util');
 
@@ -66,11 +67,11 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
     gastosService.list(user, { pymeId, sedeId, desde: desdeD.toISOString(), hasta: hastaD.toISOString() }),
     gastosService.list(user, { pymeId, sedeId, desde: prevDesde.toISOString(), hasta: prevHasta.toISOString() }),
     prisma.inventario.findMany({
-      where: { producto: whereVenta },
+      where: { producto: { ...whereVenta, ...ACTIVO } },
       select: { stockActual: true, producto: { select: { costo: true } } },
     }),
     prisma.prediccion.findMany({
-      where: { producto: whereVenta },
+      where: { producto: { ...whereVenta, ...ACTIVO } },
       select: { productoId: true, demandaPredicha: true, rentabilidadPredicha: true, horizonteDias: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
       take: 400,

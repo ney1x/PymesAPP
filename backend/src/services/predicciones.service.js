@@ -8,6 +8,7 @@ const { ocultarCosto } = require('./permisos');
 const { factorBase } = require('../lib/unidades.util');
 const { heuristicaDemanda } = require('../lib/heuristica.util');
 const { claveMotor, enParalelo } = require('../lib/motor.util');
+const { ACTIVO, esInactivo } = require('../lib/productoActivo.util');
 
 const historicoDeProducto = async (productoId, dias = 90) => {
   const desde = new Date();
@@ -112,13 +113,14 @@ const _generarParaProducto = async (user, productoId, horizonteDiasInput) => {
 // capacidad antes de delegar en el cuerpo real.
 const generarParaProducto = async (user, productoId, horizonteDiasInput) => {
   const producto = await findProducto(productoId, user);
+  if (esInactivo(producto)) throw new ApiError(404, 'Producto no encontrado');
   await exigirCapacidadEnSede(user, producto, 'generarPredicciones');
   return _generarParaProducto(user, productoId, horizonteDiasInput);
 };
 
 const generarTodo = async (user, { pymeId, sedeId, horizonteDias } = {}) => {
   const productos = await prisma.producto.findMany({
-    where: await alcanceConCapacidad(user, 'generarPredicciones', { pymeId, sedeId }),
+    where: { ...(await alcanceConCapacidad(user, 'generarPredicciones', { pymeId, sedeId })), ...ACTIVO },
   });
 
   const resultados = await enParalelo(productos, (p) => _generarParaProducto(user, p.id, horizonteDias));
@@ -133,7 +135,7 @@ const generarTodo = async (user, { pymeId, sedeId, horizonteDias } = {}) => {
 const list = async (user, { productoId, pymeId, sedeId } = {}) => {
   const predicciones = await prisma.prediccion.findMany({
     where: {
-      producto: await alcanceConCapacidad(user, 'verPredicciones', { pymeId, sedeId }),
+      producto: { ...(await alcanceConCapacidad(user, 'verPredicciones', { pymeId, sedeId })), ...ACTIVO },
       ...(productoId ? { productoId: Number(productoId) } : {}),
     },
     include: { producto: true },

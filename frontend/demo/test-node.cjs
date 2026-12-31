@@ -72,6 +72,13 @@ const call = async (method, url, data, params) => {
   const fallido = await call('PUT', '/productos/1', { pymeId, codigo: repetido, inventario: { stockActual: previo + 7, stockAnterior: previo } });
   if (fallido.ok || (await stockDe(1)) !== previo) throw new Error('La transacción fallida dejó cambios');
 
+  // Eliminar un producto vendido lo oculta sin tocar los ingresos.
+  const ingresos = async () => (await call('GET', '/dashboard', null, { pymeId })).data.resumen.ingresos;
+  const ingresosAntes = await ingresos();
+  await call('DELETE', '/productos/15');
+  const { productos: quedan } = await call('GET', '/productos', null, { pymeId });
+  if (quedan.some((p) => p.id === 15) || (await ingresos()) !== ingresosAntes) throw new Error('Eliminar un producto cambió los ingresos o no lo ocultó');
+
   // Panel de Rendimiento: piloto, ajuste de merma, venta y reporte con datos crudos.
   await call('POST', '/rendimiento/piloto', { pymeId });
   await call('POST', '/inventario/ajustes', { productoId: 1, motivo: 'VENCIDO', cantidad: 2, nota: 'prueba' });

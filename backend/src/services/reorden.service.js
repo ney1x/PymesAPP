@@ -2,6 +2,7 @@ const prisma = require('../lib/prisma');
 const mlClient = require('../lib/mlClient');
 const { accesoWhere } = require('./acceso.util');
 const { claveMotor, enParalelo } = require('../lib/motor.util');
+const { ACTIVO } = require('../lib/productoActivo.util');
 
 const DIAS_FORECAST_DEFAULT = 30;
 
@@ -100,6 +101,7 @@ const listar = async (user, { pymeId, diasForecast } = {}) => {
   const productos = await prisma.producto.findMany({
     where: {
       ...(await accesoWhere(user)),
+      ...ACTIVO,
       ...(pymeId ? { pymeId: Number(pymeId) } : {}),
     },
     include: { inventario: true },

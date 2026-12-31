@@ -3,6 +3,7 @@ const { alcanceConCapacidad, tieneCapacidadEnAlgunaSede } = require('./acceso.ut
 const { capacidadEnTodas } = require('./permisos');
 const ventasService = require('./ventas.service');
 const ventasAgregadas = require('../lib/ventasAgregadas');
+const { ACTIVO } = require('../lib/productoActivo.util');
 
 const sum = (arr) => arr.reduce((acc, v) => acc + v, 0);
 
@@ -25,16 +26,16 @@ const get = async (user, { pymeId, sedeId } = {}) => {
   const [productos, porHora, porProducto, inventarios, predicciones, comparativaSedes] = await Promise.all([
     prisma.producto.findMany({
       where: whereVentaInventario,
-      select: { id: true, nombre: true, granel: true, unidadVenta: true },
+      select: { id: true, nombre: true, granel: true, unidadVenta: true, estado: true },
     }),
     ventasAgregadas.porHora(whereVentaInventario),
     ventasAgregadas.porProducto(whereVentaInventario),
     prisma.inventario.findMany({
-      where: { producto: whereVentaInventario },
+      where: { producto: { ...whereVentaInventario, ...ACTIVO } },
       include: { producto: { select: { id: true, nombre: true, codigo: true, precioVenta: true, granel: true, unidadVenta: true } } },
     }),
     prisma.prediccion.findMany({
-      where: { producto: whereVentaInventario },
+      where: { producto: { ...whereVentaInventario, ...ACTIVO } },
       include: { producto: { select: { id: true, nombre: true, codigo: true, precioVenta: true, costo: true, granel: true, unidadVenta: true } } },
       orderBy: { createdAt: 'desc' },
       take: 200,
@@ -115,6 +116,7 @@ const get = async (user, { pymeId, sedeId } = {}) => {
     porProducto.map((v) => [v.productoId, { ingresos: v.ingresos, unidades: v.unidades }])
   );
 
+  // Con los eliminados: lo que vendieron sigue contando.
   const topProductos = productos
     .map((p) => ({
       id: p.id,
@@ -161,7 +163,7 @@ const get = async (user, { pymeId, sedeId } = {}) => {
       ingresos: Math.round(ingresos),
       margenBruto: Math.round(margenBruto),
       unidadesVendidas,
-      numeroProductos: productos.length,
+      numeroProductos: productos.filter((p) => p.estado === ACTIVO.estado).length,
       alertasStock: productosBajoStock.length,
     },
     ventasPorDia,
