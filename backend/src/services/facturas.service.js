@@ -13,6 +13,7 @@ const {
   formatDesdeBase,
   REDONDEO_GRANEL,
 } = require('../lib/unidades.util');
+const { esInactivo } = require('../lib/productoActivo.util');
 
 // Línea por línea: una factura puede llevar productos de otra sede.
 const ocultarCostosFactura = async (user, factura) => ({
@@ -185,7 +186,7 @@ const create = async (user, { pymeId, sedeId, lineas, montoRecibido }) => {
       where: { id: Number(linea.productoId) },
       include: { pyme: true },
     });
-    if (!producto) throw new ApiError(404, `Producto no encontrado: ${linea.productoId}`);
+    if (!producto || esInactivo(producto)) throw new ApiError(404, `Producto no encontrado: ${linea.productoId}`);
     if (!cumpleAcceso(producto, dondeVende)) {
       throw new ApiError(403, 'Tu rol no tiene permiso para vender este producto');
     }

@@ -43,7 +43,7 @@ const reiniciar = () => {
   membresias = [];
   bd = {
     producto: sedes.map(([id, sedeId]) => ({
-      id, sedeId, pymeId: PYME, nombre: `Producto ${id}`, codigo: `P${id}`, precioVenta: 10, costo: 5,
+      id, sedeId, pymeId: PYME, nombre: `Producto ${id}`, codigo: `P${id}`, precioVenta: 10, costo: 5, estado: 'ACTIVO',
     })),
     inventario: sedes.map(([id, sedeId]) => ({ id, productoId: id, sedeId, stockActual: 10, stockMinimo: 2 })),
     gasto: sedes.map(([id, sedeId]) => ({
@@ -112,6 +112,7 @@ for (const modelo of ['producto', 'inventario', 'gasto', 'factura', 'venta', 'aj
       const fila = modelo === 'stock_diario' ? null : buscar(where)[0];
       return fila ? structuredClone(aplicar(fila, update)) : crear(create);
     },
+    count: async ({ where }) => buscar(where).length,
     delete: async ({ where }) => { bd[modelo] = bd[modelo].filter((f) => !cumple(f, where)); },
     deleteMany: async ({ where }) => { bd[modelo] = bd[modelo].filter((f) => !cumple(f, where)); },
   });

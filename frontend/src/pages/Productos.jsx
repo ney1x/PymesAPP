@@ -163,7 +163,7 @@ export default function Productos() {
   };
 
   const handleDelete = async (prod) => {
-    if (!window.confirm(`¿Eliminar "${prod.nombre}"?`)) return;
+    if (!window.confirm(`¿Eliminar "${prod.nombre}"? Las ventas que ya tenga se conservan en los reportes.`)) return;
     try {
       await productosApi.remove(prod.id);
       run();
