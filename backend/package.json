@@ -11,6 +11,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
     "seed": "node prisma/seed.js",
+    "rag:evaluar": "node scripts/evaluar-rag.js",
     "test": "node --test \"src/**/*.test.js\"",
     "test:unit": "node --test \"src/lib/*.test.js\""
   },

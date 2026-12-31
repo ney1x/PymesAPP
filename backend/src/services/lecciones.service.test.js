@@ -8,6 +8,7 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = require('../lib/prisma');
 const { crearIndexador } = require('../lib/rag/indexador');
 const { crearEmbeddings, desdeBuffer } = require('../lib/rag/embeddings');
+const { crearBuscador } = require('../lib/rag/busqueda');
 const { crearLecciones } = require('./lecciones.service');
 
 const BASE = `pymes_test_rag_${process.pid}`;
@@ -236,4 +237,45 @@ conMysql('si todas fallan la pasada termina aunque ya haya vencido el plazo', as
   await lecciones.crear(publicada('B', 'y'));
   await indexador.procesarPendientes();
   assert.equal(intentos, 2);
+});
+
+conMysql('busca solo en lo publicado y dice de qué lecciones sale cada fragmento', async () => {
+  const { lecciones, indexador } = armar();
+  await lecciones.crear(publicada('Ventas', '## Anular\nPara anular una factura entra en Ventas.\n## Permisos\nSolo el dueño puede.'));
+  await lecciones.crear(publicada('Equipo', '## Invitar\nInvita vendedores desde Equipo.\n## Permisos\nSolo el dueño puede.'));
+  const oculta = await lecciones.crear(publicada('Oculta', 'anular factura anular factura'));
+  await indexador.procesarPendientes();
+  await lecciones.actualizar(oculta.id, { estado: 'BORRADOR' });
+  const { buscar } = crearBuscador({ db, embeddings: simulado });
+
+  const [primero, ...resto] = await buscar('anular factura', { umbral: 0 });
+  assert.match(primero.texto, /anular una factura/);
+  assert.deepEqual(primero.lecciones.map((l) => l.titulo), ['Ventas']);
+  assert.ok(!resto.some((f) => /anular factura anular/.test(f.texto)));
+
+  const [comun] = await buscar('permisos: solo el dueño puede', { cantidad: 1, umbral: 0 });
+  assert.deepEqual(comun.lecciones.map((l) => l.titulo).sort(), ['Equipo', 'Ventas']);
+
+  // Una pregunta sobre dos temas trae un fragmento de cada uno.
+  const dos = await buscar('anular factura e invitar vendedores', { cantidad: 2, umbral: 0 });
+  assert.deepEqual(dos.map((f) => f.lecciones[0].titulo).sort(), ['Equipo', 'Ventas']);
+  assert.deepEqual(await buscar('anular factura', { umbral: 0.99 }), []);
+});
+
+conMysql('no mezcla vectores de otro modelo ni calcula nada sin lecciones', async () => {
+  const { lecciones, indexador } = armar();
+  const sinLlamar = { modelo: 'otro', embed: async () => assert.fail('no debía calcular') };
+  await lecciones.crear(publicada('A', 'x'));
+  await indexador.procesarPendientes();
+  assert.deepEqual(await crearBuscador({ db, embeddings: sinLlamar }).buscar('x'), []);
+});
+
+conMysql('la pregunta se convierte como consulta, no como documento', async () => {
+  const { lecciones, indexador } = armar();
+  await lecciones.crear(publicada('A', 'x'));
+  await indexador.procesarPendientes();
+  const tipos = [];
+  const espia = { modelo: 'simulado', embed: (textos, tipo) => { tipos.push(tipo); return simulado.embed(textos); } };
+  await crearBuscador({ db, embeddings: espia }).buscar('x');
+  assert.deepEqual(tipos, ['consulta']);
 });
