@@ -12,6 +12,8 @@ const { pymeIdsConCapacidad, capacidadEnTodas } = require('./permisos');
 const { accesoCondiciones, cumpleAcceso } = require('./acceso.util');
 const { factorBase } = require('../lib/unidades.util');
 const { detectarPeriodo, quitarPeriodo } = require('../lib/periodoTexto.util');
+const { detectarDuda } = require('../chat/dudas');
+const { obtenerRedactor } = require('../lib/rag/respuesta');
 
 // Cantidad legible: "12 unidades" o, para granel (stock en g/ml), "59,3 lb".
 const numeroTexto = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
@@ -1493,12 +1495,20 @@ function formatearResultadoTool(toolName, result, params = {}) {
   return null;
 }
 
+const INTENCIONES_SIN_DATOS = new Set(['unknown', 'greeting', 'help', 'conversational']);
+const esConsultaDeDatos = (mensaje) => !INTENCIONES_SIN_DATOS.has(detectarIntencion(mensaje));
+const MENSAJE_SIN_LECCION = 'Todavía no sé responder eso. Puedo explicarte cómo usar la app y consultar tu stock, ventas, predicciones, alertas y qué reordenar.';
+
 class ChatService {
   constructor() {
     this.llm = null;
     this.conversationHistory = new Map();
     this.productContext = new Map();
     this.pendingIntents = new Map();
+    // Último intercambio por usuario, solo si fue una duda: { duda, respuesta }.
+    this.ultimaDuda = new Map();
+    // undefined = según la configuración; las pruebas inyectan el suyo.
+    this.lecciones = undefined;
     // Cola de promesas por usuario: serializa requests concurrentes del
     // MISMO usuario para que no se pisen conversationHistory/productContext/
     // pendingIntents (bug reproducido: una pregunta de ganancias devolviendo
@@ -1512,6 +1522,37 @@ class ChatService {
       this.llm = createLLMProvider();
     }
     return this.llm;
+  }
+
+  // null si están desactivadas o mal configuradas: el chat funciona sin ellas.
+  _lecciones() {
+    if (this.lecciones !== undefined) return this.lecciones;
+    try {
+      return obtenerRedactor();
+    } catch (err) {
+      console.error('[rag] Lecciones no disponibles:', err.message);
+      return null;
+    }
+  }
+
+  /**
+   * Responde una duda con las lecciones. En una pregunta mixta, la cifra la da el
+   * flujo normal y la explicación va en un bloque aparte. Devuelve null si hay que
+   * seguir por el flujo normal.
+   */
+  async _responderDuda(user, mensaje, { tipo, dato, duda }, anterior, signal) {
+    this.pendingIntents.delete(user.id);
+    const bloqueDato = tipo === 'mixta' ? await this._procesarMensajeInterno(user, dato, signal) : null;
+    const { estado, texto } = await this._lecciones().responder({
+      duda, anterior, seguimiento: tipo === 'seguimiento', signal,
+    });
+    console.log(`[CHAT][LECCIONES] tipo=${tipo} estado=${estado}`);
+    if (estado === 'fallo') return bloqueDato;
+    const explicacion = estado === 'respondida' ? texto : MENSAJE_SIN_LECCION;
+    if (estado === 'respondida') this.ultimaDuda.set(user.id, { duda, respuesta: texto });
+    const respuesta = bloqueDato ? `${bloqueDato}\n\n${explicacion}` : explicacion;
+    this._saveDirectExchange(user.id, mensaje, respuesta);
+    return respuesta;
   }
 
   _getHistory(userId) {
@@ -1736,6 +1777,15 @@ class ChatService {
       this._saveDirectExchange(user.id, mensaje, respuesta);
       console.log(`[CHAT][TIMING] gate=conversacional_minimo total=${Date.now() - requestStartedAt}ms (sin DB, sin Ollama)`);
       return respuesta;
+    }
+
+    const anterior = this.ultimaDuda.get(user.id);
+    this.ultimaDuda.delete(user.id);
+    const duda = this._lecciones()
+      && detectarDuda(mensaje, { esDato: esConsultaDeDatos, trasDuda: Boolean(anterior) });
+    if (duda) {
+      const respuesta = await this._responderDuda(user, mensaje, duda, anterior, signal);
+      if (respuesta) return respuesta;
     }
 
     const intentStartedAt = Date.now();
@@ -1966,6 +2016,17 @@ class ChatService {
       return respuesta;
     }
 
+    // Una duda sin las palabras habituales ("¿se puede vender fiado?") llega hasta
+    // aquí. Va después de las herramientas para no quitarles una consulta de datos.
+    if (!duda && this._lecciones()) {
+      const { estado, texto } = await this._lecciones().responder({ duda: mensaje, signal });
+      if (estado === 'respondida') {
+        this.ultimaDuda.set(user.id, { duda: mensaje, respuesta: texto });
+        this._saveDirectExchange(user.id, mensaje, texto);
+        return texto;
+      }
+    }
+
     // Nada resolvio: ni los fast-paths deterministas ni _resolverConLLM (que
     // ya se intento arriba cuando intentoOllamaJustificado). No se acepta
     // texto libre de Ollama como respuesta de negocio ni se reintenta con
@@ -2018,6 +2079,7 @@ class ChatService {
     this.conversationHistory.delete(userId);
     this.productContext.delete(userId);
     this.pendingIntents.delete(userId);
+    this.ultimaDuda.delete(userId);
   }
 }
 

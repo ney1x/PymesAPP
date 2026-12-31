@@ -636,7 +636,8 @@ export default function Inventario() {
                 {deleting.producto.granel && deleting.producto.unidadVenta
                   ? formatDesdeBase(deleting.stockActual, deleting.producto.unidadVenta)
                   : `${deleting.stockActual} unidades`}
-              </strong>{' '}en stock. Esta acción no se puede deshacer.
+              </strong>{' '}en stock. Saldrá del inventario y no se podrá vender. Las ventas que
+              ya tenga se conservan en los reportes. Esta acción no se puede deshacer.
             </p>
             <div className="form-row">
               <Button type="button" variant="ghost" onClick={() => setDeleting(null)}>Cancelar</Button>
