@@ -5,6 +5,7 @@ import { rendimientoApi } from '../api';
 import { useAsync } from '../hooks/useAsync';
 import { usePymeFilter } from '../context/PymeFilterContext';
 import { puede } from '../constants/permisos';
+import { textoPiezasYGranel } from '../constants/unidades';
 import {
   Spinner, ErrorBox, PageHeader, EmptyState, Modal, Button, Badge, money, date,
 } from '../components/ui';
@@ -67,7 +68,8 @@ function exportarExcel(r) {
     ['Días-producto sin existencias', inv.diasSinStock],
     ['% días sin existencias', inv.pctDiasSinStock],
     ['Ventas perdidas estimadas (COP)', inv.ventasPerdidasValor],
-    ['Merma (unidades)', inv.mermaUnid],
+    ['Merma (unidades, sin granel)', inv.mermaUnid],
+    ['Productos a granel con merma', inv.mermaGranel],
     ['Merma al costo (COP)', inv.mermaCosto],
     [],
     ['NEGOCIO'],
@@ -89,6 +91,7 @@ function exportarExcel(r) {
     ['Días sin existencias', 'Días en que el stock al cierre fue 0 o menos (hoja Stock diario).'],
     ['Ventas perdidas estimadas', 'Días sin existencias × venta diaria promedio de los días con stock × precio.'],
     ['Merma', 'Ajustes con motivo vencido, dañado o perdido × costo unitario (hoja Ajustes).'],
+    ['Unidades', 'Las hojas Pronóstico e Inventario por producto van en la unidad de venta (pieza, libra, litro…). Ventas, Stock diario y Ajustes, como se guardan: a granel, en g o ml.'],
     ['Utilidad', 'Ingresos − costo de lo vendido − gastos − merma.'],
     [],
     ['AVISOS'],
@@ -215,7 +218,7 @@ export default function Rendimiento() {
               <div className="conta-kpi">
                 <span className="conta-kpi-label">Merma (vencido, dañado, perdido)</span>
                 <span className="conta-kpi-value conta-egreso">{money(r.inventario.resumen.mermaCosto)}</span>
-                <span className="conta-kpi-hint">{num(r.inventario.resumen.mermaUnid)} unidades al costo</span>
+                <span className="conta-kpi-hint">{textoPiezasYGranel(r.inventario.resumen.mermaUnid, r.inventario.resumen.mermaGranel)}, al costo</span>
               </div>
               <div className="conta-kpi">
                 <span className="conta-kpi-label">Ventas perdidas estimadas</span>

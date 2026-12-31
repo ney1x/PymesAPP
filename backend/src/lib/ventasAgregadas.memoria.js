@@ -43,7 +43,7 @@ module.exports = (prisma) => {
   const porProducto = async (alcance, rango) => agrupar(
     await leer(alcance, rango),
     (v) => v.productoId,
-    (v) => ({ productoId: v.productoId, nombre: v.producto.nombre, categoria: v.producto.categoria ?? null, ingresos: 0, costo: 0, unidades: 0 }),
+    (v) => ({ productoId: v.productoId, nombre: v.producto.nombre, categoria: v.producto.categoria ?? null, granel: !!v.producto.granel, unidadVenta: v.producto.unidadVenta ?? null, ingresos: 0, costo: 0, unidades: 0 }),
     (g, v, unidades) => {
       g.ingresos += v.total;
       g.costo += v.costoUnitario * v.cantidad;

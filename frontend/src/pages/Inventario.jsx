@@ -9,7 +9,7 @@ import ImportarProductosModal from '../components/ImportarProductosModal';
 import BarcodeScannerModal from '../components/BarcodeScannerModal';
 import { puede, puedeEnAlguna, puedeEnSede } from '../constants/permisos';
 import { usePymeFilter } from '../context/PymeFilterContext';
-import { UNIDADES_PESO, UNIDADES_VOLUMEN, ETIQUETA_UNIDAD, formatDesdeBase, factorBase, aBase } from '../constants/unidades';
+import { UNIDADES_PESO, UNIDADES_VOLUMEN, ETIQUETA_UNIDAD, formatDesdeBase, enUnidadVenta, stockDesdeForm } from '../constants/unidades';
 import { BotonGenerarCodigo, ImprimirEtiqueta } from '../components/CodigoBarras';
 import EtiquetasModal from '../components/EtiquetasModal';
 import AjusteInventarioModal from '../components/AjusteInventarioModal';
@@ -18,14 +18,6 @@ import SedeDestino, { useSedeDestino } from '../components/SedeDestino';
 const PAGE_SIZE = 10;
 
 const OTRA_CATEGORIA = '__otra__';
-
-// El stock de un producto a granel se guarda en unidad base (g/ml); en el
-// form se ve y edita en su `unidadVenta` (número plano, sin formato de miles).
-const stockADisplay = (v, granel, unidadVenta) => {
-  if (!granel || !unidadVenta) return v;
-  const f = factorBase(unidadVenta);
-  return f ? Math.round((Number(v) / f) * 1000) / 1000 : v;
-};
 
 export default function Inventario() {
   const { pymeSeleccionada: filtroPymeId } = usePymeFilter();
@@ -201,10 +193,10 @@ export default function Inventario() {
       codigoCaja: inv.producto.codigoCaja ?? '',
       precioCaja: inv.producto.precioCaja ?? '',
       costoCaja: inv.producto.costoCaja ?? '',
-      stockActual: stockADisplay(inv.stockActual, granel, unidadVenta),
-      stockMinimo: stockADisplay(inv.stockMinimo, granel, unidadVenta),
+      stockActual: enUnidadVenta(inv.stockActual, { granel, unidadVenta }),
+      stockMinimo: enUnidadVenta(inv.stockMinimo, { granel, unidadVenta }),
       leadTimeDias: inv.producto.leadTimeDias ?? 7,
-      stockSeguridad: inv.producto.stockSeguridad ?? 0,
+      stockSeguridad: enUnidadVenta(inv.producto.stockSeguridad ?? 0, { granel, unidadVenta }),
       pymeId: inv.producto.pymeId,
     });
     setOtraCategoria(false);
@@ -246,7 +238,7 @@ export default function Inventario() {
     if (!actual || actual.stockActual === editing.stockActual) return;
     setData(res);
     setEditing(actual);
-    setForm((f) => ({ ...f, stockActual: stockADisplay(actual.stockActual, f.granel, f.unidadVenta) }));
+    setForm((f) => ({ ...f, stockActual: enUnidadVenta(actual.stockActual, f) }));
   };
 
   const handleSubmit = async (e) => {
@@ -267,18 +259,14 @@ export default function Inventario() {
       costoCaja: usaCaja && form.costoCaja !== '' ? Number(form.costoCaja) : null,
     };
     // El stock de un granel se teclea en `unidadVenta` y se guarda en base (g/ml).
-    const enBase = (v) => (esGranel ? aBase(v, form.unidadVenta) : Number(v));
-    const inventarioPayload = {
-      stockActual: enBase(form.stockActual),
-      stockMinimo: enBase(form.stockMinimo),
-    };
+    const { stockSeguridad, ...inventarioPayload } = stockDesdeForm(form);
     if (editing) {
       const { granel, unidadVenta } = editing.producto;
       const mismaUnidad = esGranel === !!granel && (!esGranel || form.unidadVenta === unidadVenta);
       // Si no se tocó el stock, no se manda: guardarlo borraría lo que se haya
       // vendido con el formulario abierto. Si se tocó, el backend lo compara con
       // el que se veía al abrir.
-      if (mismaUnidad && Number(form.stockActual) === Number(stockADisplay(editing.stockActual, esGranel, unidadVenta))) {
+      if (mismaUnidad && Number(form.stockActual) === Number(enUnidadVenta(editing.stockActual, { granel: esGranel, unidadVenta }))) {
         delete inventarioPayload.stockActual;
       } else {
         inventarioPayload.stockAnterior = editing.stockActual;
@@ -295,7 +283,7 @@ export default function Inventario() {
           precioVenta: Number(form.precioVenta),
           costo: Number(form.costo),
           leadTimeDias: Number(form.leadTimeDias),
-          stockSeguridad: Number(form.stockSeguridad),
+          stockSeguridad,
           ...camposCaja,
           inventario: inventarioPayload,
         });
@@ -316,7 +304,7 @@ export default function Inventario() {
           precioVenta: Number(form.precioVenta),
           costo: Number(form.costo),
           leadTimeDias: Number(form.leadTimeDias),
-          stockSeguridad: Number(form.stockSeguridad),
+          stockSeguridad,
           ...camposCaja,
           inventario: inventarioPayload,
         });
@@ -864,8 +852,8 @@ export default function Inventario() {
                 <input id="inv-leadTimeDias" name="leadTimeDias" type="number" min="0" value={form.leadTimeDias} onChange={handleChange} placeholder="7" />
               </div>
               <div className="form-group">
-                <label htmlFor="inv-stockSeguridad">Stock de seguridad</label>
-                <input id="inv-stockSeguridad" name="stockSeguridad" type="number" min="0" value={form.stockSeguridad} onChange={handleChange} placeholder="0" />
+                <label htmlFor="inv-stockSeguridad">Stock de seguridad{form.granel ? ` (${form.unidadVenta})` : ''}</label>
+                <input id="inv-stockSeguridad" name="stockSeguridad" type="number" min="0" step={form.granel ? '0.001' : '1'} value={form.stockSeguridad} onChange={handleChange} placeholder="0" />
               </div>
             </div>
             <p className="muted" style={{ marginBottom: 0 }}>

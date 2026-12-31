@@ -6,6 +6,7 @@ const ventasAgregadas = require('../lib/ventasAgregadas');
 const { ACTIVO } = require('../lib/productoActivo.util');
 const { agruparPorPeriodo, DIA_MS } = require('../lib/series.util');
 const { resolverRango } = require('../lib/periodo.util');
+const { factorDeProducto } = require('../lib/unidades.util');
 
 const sum = (arr) => arr.reduce((a, b) => a + b, 0);
 const pct = (parte, total) => (total > 0 ? Number(((parte / total) * 100).toFixed(1)) : 0);
@@ -34,7 +35,7 @@ const vacio = (periodo) => ({
   gastosRecientes: [],
   rentabilidadProductos: [],
   rentabilidadCategorias: [],
-  inventario: { capitalInmovilizado: 0, unidades: 0 },
+  inventario: { capitalInmovilizado: 0, unidades: 0, granel: 0 },
   proyeccion: null,
   sedes: [],
 });
@@ -68,7 +69,7 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
     gastosService.list(user, { pymeId, sedeId, desde: prevDesde.toISOString(), hasta: prevHasta.toISOString() }),
     prisma.inventario.findMany({
       where: { producto: { ...whereVenta, ...ACTIVO } },
-      select: { stockActual: true, producto: { select: { costo: true } } },
+      select: { stockActual: true, producto: { select: { costo: true, granel: true, unidadVenta: true } } },
     }),
     prisma.prediccion.findMany({
       where: { producto: { ...whereVenta, ...ACTIVO } },
@@ -153,7 +154,7 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
     const c = catMap.get(catNombre) || { categoria: catNombre, ingresos: 0, costo: 0, unidades: 0 };
     c.ingresos += v.ingresos;
     c.costo += v.costo;
-    c.unidades += v.unidades;
+    if (!v.granel) c.unidades += v.unidades; // gramos y piezas no se suman
     catMap.set(catNombre, c);
   }
   const conMargen = (o) => ({
@@ -164,13 +165,19 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
     margenPct: pct(o.ingresos - o.costo, o.ingresos),
   });
   const rentabilidadProductos = ventasPorProducto
-    .map(({ productoId, nombre, ingresos: ing, costo, unidades }) => conMargen({ id: productoId, nombre, ingresos: ing, costo, unidades }))
+    .map(({ productoId, nombre, granel, unidadVenta, ingresos: ing, costo, unidades }) => conMargen({
+      id: productoId, nombre, granel, unidadVenta, ingresos: ing, costo, unidades,
+    }))
     .sort((a, b) => b.margen - a.margen);
   const rentabilidadCategorias = Array.from(catMap.values()).map(conMargen).sort((a, b) => b.margen - a.margen);
 
   // --- Capital inmovilizado en inventario (a costo) ---
-  const capitalInmovilizado = Math.round(sum(inventarios.map((i) => i.stockActual * (i.producto?.costo || 0))));
-  const unidadesInventario = sum(inventarios.map((i) => i.stockActual));
+  // El stock de un granel está en g/ml y su costo va por libra, litro…
+  const capitalInmovilizado = Math.round(
+    sum(inventarios.map((i) => (i.stockActual / factorDeProducto(i.producto)) * (i.producto?.costo || 0)))
+  );
+  const unidadesInventario = sum(inventarios.filter((i) => !i.producto?.granel).map((i) => i.stockActual));
+  const granelEnInventario = inventarios.filter((i) => i.producto?.granel && i.stockActual > 0).length;
 
   // --- Proyección desde las predicciones más recientes por producto ---
   const ultimaPred = new Map();
@@ -218,7 +225,7 @@ const get = async (user, { pymeId, sedeId, desde, hasta, rango } = {}) => {
     gastosRecientes,
     rentabilidadProductos,
     rentabilidadCategorias,
-    inventario: { capitalInmovilizado, unidades: unidadesInventario },
+    inventario: { capitalInmovilizado, unidades: unidadesInventario, granel: granelEnInventario },
     proyeccion,
     sedes: sedesResumen,
   };

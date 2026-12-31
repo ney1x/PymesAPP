@@ -58,9 +58,10 @@ const porHora = async (alcance, rango) => {
   return filas.map((f) => ({ ...aNumeros(f, SUMAS), hora: new Date(f.hora) }));
 };
 
+// `unidades` de un producto a granel va en gramos o mililitros.
 const porProducto = async (alcance, rango) => {
   const filas = await prisma.$queryRaw`
-    SELECT s.*, p.nombre AS nombre, p.categoria AS categoria
+    SELECT s.*, p.nombre AS nombre, p.categoria AS categoria, p.granel AS granel, p.unidadVenta AS unidadVenta
     FROM (
       SELECT v.productoId AS productoId,
         SUM(v.total) AS ingresos,
@@ -71,7 +72,7 @@ const porProducto = async (alcance, rango) => {
       GROUP BY v.productoId
     ) s
     JOIN producto p ON p.id = s.productoId`;
-  return filas.map((f) => aNumeros(f, ['ingresos', 'costo', 'unidades']));
+  return filas.map((f) => ({ ...aNumeros(f, ['ingresos', 'costo', 'unidades']), granel: !!f.granel }));
 };
 
 const contarFacturas = async (alcance, rango) => {
