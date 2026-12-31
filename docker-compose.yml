@@ -4,17 +4,20 @@ services:
     container_name: inventario_mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: root
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Falta MYSQL_ROOT_PASSWORD en el archivo .env de la raíz (ver README)}"
       MYSQL_DATABASE: ai_inventory
       MYSQL_USER: pymes
-      MYSQL_PASSWORD: pymes123
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:?Falta MYSQL_PASSWORD en el archivo .env de la raíz (ver README)}"
     ports:
       # Usa 3307 en el host para no chocar con MySQL local en Windows.
-      - "${MYSQL_HOST_PORT:-3307}:3306"
+      # Solo accesible desde este equipo; MYSQL_BIND lo abre a la red.
+      - "${MYSQL_BIND:-127.0.0.1}:${MYSQL_HOST_PORT:-3307}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      # Sin clave: ping solo comprueba que el servidor responde. Por TCP, porque
+      # durante la primera inicialización MySQL solo atiende el socket local.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -33,7 +36,8 @@ services:
     volumes:
       - ollama_data:/root/.ollama
     ports:
-      - "${OLLAMA_HOST_PORT:-11434}:11434"
+      # Ollama no pide contraseña: abre OLLAMA_BIND solo en una red de confianza.
+      - "${OLLAMA_BIND:-127.0.0.1}:${OLLAMA_HOST_PORT:-11434}:11434"
     entrypoint: ["/bin/sh", "-c", "ollama serve & sleep 15 && ollama pull qwen3:8b && { ollama pull qwen3-embedding:0.6b || echo 'No se pudo descargar el modelo de embeddings'; } && wait"]
 
   backend:
@@ -48,13 +52,13 @@ services:
     environment:
       PORT: 4000
       NODE_ENV: production
-      DATABASE_URL: "mysql://root:root@mysql:3306/ai_inventory"
-      JWT_SECRET: "cambia-esta-clave-en-produccion"
+      DATABASE_URL: "mysql://pymes:${MYSQL_PASSWORD:?Falta MYSQL_PASSWORD en el archivo .env de la raíz (ver README)}@mysql:3306/ai_inventory"
+      JWT_SECRET: "${JWT_SECRET:?Falta JWT_SECRET en el archivo .env de la raíz (ver README)}"
       JWT_EXPIRES_IN: "7d"
       ML_SERVICE_URL: "http://ml-service:8000"
       CORS_ORIGIN: "http://localhost:8080"
       LLM_PROVIDER: "ollama"
-      OLLAMA_URL: "http://ollama:11434/v1"
+      OLLAMA_URL: "${OLLAMA_URL:-http://ollama:11434/v1}"
       OLLAMA_MODEL: "qwen3:8b"
       RAG_HABILITADO: "${RAG_HABILITADO:-false}"
       RAG_UMBRAL: "${RAG_UMBRAL:-0.5}"
@@ -82,11 +86,11 @@ services:
       HORIZONTE_DIAS: 7
       DB_HOST: mysql
       DB_PORT: 3306
-      DB_USER: root
-      DB_PASSWORD: root
+      DB_USER: pymes
+      DB_PASSWORD: "${MYSQL_PASSWORD:?Falta MYSQL_PASSWORD en el archivo .env de la raíz (ver README)}"
       DB_NAME: ai_inventory
     ports:
-      - "${ML_HOST_PORT:-8000}:8000"
+      - "${ML_BIND:-127.0.0.1}:${ML_HOST_PORT:-8000}:8000"
 
   frontend:
     build: ./frontend
