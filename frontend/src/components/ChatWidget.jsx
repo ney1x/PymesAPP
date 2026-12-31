@@ -224,6 +224,7 @@ export function ChatWidget() {
           ref={inputRef}
           id="chat-input"
           type="text"
+          maxLength={500}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Escribe tu pregunta..."

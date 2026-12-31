@@ -1280,10 +1280,13 @@ const ERROR_GENERICO = 'No pude obtener esa información en este momento. Intén
 
 test('ERRORES: un fallo interno provocado por el modelo no muestra detalles técnicos', async () => {
   const originalLLM = chatService.llm;
+  // Los argumentos mal tipados ya se descartan: el fallo se provoca en el servicio.
+  const ventasService = require('./ventas.service');
+  const masVendido = ventasService.masVendido;
+  ventasService.masVendido = async () => { throw new Error('detalle técnico'); };
   try {
     for (const llamada of [
-      toolCall('producto_mas_vendido', { dias: 1e12 }),
-      toolCall('consultar_stock', { producto: { a: 1 } }),
+      toolCall('producto_mas_vendido', {}),
       toolCall('constructor', {}),
       toolCall('__proto__', {}),
       toolCall('herramienta_inventada', {}),
@@ -1294,6 +1297,7 @@ test('ERRORES: un fallo interno provocado por el modelo no muestra detalles téc
       assert.equal(r, ERROR_GENERICO, llamada.toolCalls[0].function.name);
     }
   } finally {
+    ventasService.masVendido = masVendido;
     chatService.llm = originalLLM;
     chatService.limpiarHistorial(TEST_USER.id);
   }
