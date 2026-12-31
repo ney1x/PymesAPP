@@ -1,6 +1,7 @@
 /**
  * Volver a invitar a quien salió de un negocio: la membresía se reabre como
  * invitación pendiente, con los roles nuevos y sin acceso hasta que la acepte.
+ * También: invitaciones retiradas, sedes de otro negocio y salir de todas las sedes.
  * Usa MySQL de verdad, en una base aparte que se crea y se borra aquí; sin MySQL
  * se omite.
  */
@@ -10,12 +11,13 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = require('../lib/prisma');
 
 const BASE = `pymes_test_reinvitar_${process.pid}`;
-const TABLAS = ['user', 'pyme', 'sede', 'producto', 'inventario', 'venta', 'pyme_membresia', 'pyme_membresia_rol'];
+const TABLAS = ['mensaje', 'user', 'pyme', 'sede', 'producto', 'inventario', 'venta', 'pyme_membresia', 'pyme_membresia_rol'];
 const URL_ORIGINAL = process.env.DATABASE_URL;
 
 let db;
 let pymesService;
 let invitaciones;
+let notificaciones;
 let acceso;
 let permisos;
 let requirePymeRole;
@@ -37,6 +39,7 @@ test.before(async () => {
   require.cache[require.resolve('../lib/prisma')].exports = db;
   pymesService = require('./pymes.service');
   invitaciones = require('./invitaciones.service');
+  notificaciones = require('./notificaciones.service');
   acceso = require('./acceso.util');
   permisos = require('./permisos');
   ({ requirePymeRole } = require('../middlewares/auth.middleware'));
@@ -174,4 +177,64 @@ conMysql('membresía inactiva y otra activa para toda la PYME: 409', async () =>
   const antes = await filas();
   await assert.rejects(invitar(['INVENTARIO']), yaEsMiembro);
   assert.deepEqual(await filas(), antes);
+});
+
+conMysql('invitación retirada: no se puede aceptar ni rechazar, y el dueño no recibe aviso', async () => {
+  const m = await invitar(['VENDEDOR']);
+  await pymesService.removeMiembro(PYME, m.id);
+  const antes = await filas();
+  const retirada = { statusCode: 400, message: 'Esta invitación fue retirada' };
+  await assert.rejects(invitaciones.aceptar(m.id, ANA), retirada);
+  await assert.rejects(invitaciones.rechazar(m.id, ANA), retirada);
+  assert.deepEqual(await filas(), antes);
+  assert.equal((await notificaciones.resumen(DUENO)).decisionesPendientes, 0);
+
+  // Si la vuelven a invitar, responde con normalidad.
+  await invitar(['VENDEDOR']);
+  await invitaciones.aceptar(m.id, ANA);
+  assert.equal((await notificaciones.resumen(DUENO)).decisionesPendientes, 1);
+});
+
+conMysql('sede de otro negocio o inexistente: ni invitar ni mover a un miembro', async () => {
+  await db.pyme.create({ data: { id: 2, nombre: 'Ajena', userId: 99 } });
+  await db.sede.create({ data: { id: 50, pymeId: 2, nombre: 'Sede ajena' } });
+  const m = await miembro(['VENDEDOR'], NORTE);
+  const antes = await filas();
+  for (const sedeId of [50, 9999]) {
+    const ajena = { statusCode: 400, message: 'La sede no pertenece a esta PYME' };
+    await assert.rejects(invitar(['VENDEDOR'], sedeId), ajena);
+    await assert.rejects(pymesService.updateMiembro(PYME, m.id, { roles: ['ANALISTA'], sedeId }), ajena);
+  }
+  assert.deepEqual(await filas(), antes);
+});
+
+conMysql('mover a un miembro a otra sede propia o a toda la PYME sigue funcionando', async () => {
+  await db.sede.create({ data: { id: 2, pymeId: PYME, nombre: 'Sur' } });
+  const m = await miembro(['VENDEDOR'], NORTE);
+  for (const sedeId of [2, null]) {
+    await pymesService.updateMiembro(PYME, m.id, { sedeId });
+    const [fila] = await filas();
+    assert.deepEqual([fila.sedeId, rolesDe(fila)], [sedeId, ['VENDEDOR']]);
+  }
+});
+
+conMysql('abandonar cierra todas las sedes de ese negocio, y solo de ese', async () => {
+  await db.sede.create({ data: { id: 2, pymeId: PYME, nombre: 'Sur' } });
+  await db.sede.create({ data: { id: 3, pymeId: PYME, nombre: 'Este' } });
+  await db.pyme.create({ data: { id: 2, nombre: 'Otra', userId: 99 } });
+  await db.user.create({ data: { id: 3, nombre: 'Beto', email: 'beto@example.com', password: 'x' } });
+  await miembro(['VENDEDOR'], NORTE);
+  await miembro(['ANALISTA'], 2);
+  const pendiente = await invitar(['INVENTARIO'], 3);
+  const aceptada = { rol: 'VENDEDOR', estado: 'ACEPTADA' };
+  await db.pyme_membresia.createMany({
+    data: [{ ...aceptada, pymeId: 2, userId: ANA.id }, { ...aceptada, pymeId: PYME, userId: 3 }],
+  });
+
+  await pymesService.leaveMembresia(PYME, ANA);
+  assert.deepEqual(await acceso.accesoCondiciones(ANA), [{ pymeId: 2 }]);
+  assert.deepEqual(await acceso.accesoCondiciones({ id: 3, rol: 'COMERCIANTE' }), [{ pymeId: PYME }]);
+  // Una invitación sin responder a otra sede sigue ahí para que decida.
+  assert.deepEqual((await invitaciones.listPendientes(ANA)).map((i) => i.id), [pendiente.id]);
+  await assert.rejects(pymesService.leaveMembresia(PYME, ANA), { statusCode: 404 });
 });

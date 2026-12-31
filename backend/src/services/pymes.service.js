@@ -172,6 +172,12 @@ const listMiembros = async (pymeId) => {
   return [owner, ...membresias];
 };
 
+const exigirSedeDePyme = async (pymeId, sedeId) => {
+  if (!sedeId) return; // toda la PYME
+  const sede = await prisma.sede.findFirst({ where: { id: Number(sedeId), pymeId: Number(pymeId) } });
+  if (!sede) throw new ApiError(400, 'La sede no pertenece a esta PYME');
+};
+
 // Invita por email: el usuario debe existir ya (registrado por su cuenta) —
 // el OWNER no puede crear cuentas ajenas ni asignarles una clave temporal;
 // solo puede dar acceso a alguien que ya tiene credenciales propias.
@@ -181,6 +187,7 @@ const listMiembros = async (pymeId) => {
 const inviteMiembro = async (pymeId, invitador, { email, roles, sedeId }) => {
   if (!rolesValidos(roles)) throw new ApiError(400, 'Rol inválido');
   const [rol, ...extra] = roles;
+  await exigirSedeDePyme(pymeId, sedeId);
 
   const user = await prisma.user.findUnique({ where: { email } });
   if (!user) {
@@ -240,6 +247,7 @@ const updateMiembro = async (pymeId, miembroId, { roles, sedeId }) => {
   if (!membresia) throw new ApiError(404, 'Miembro no encontrado');
   if (roles && !rolesValidos(roles)) throw new ApiError(400, 'Rol inválido');
   const [rol, ...extra] = roles || [];
+  await exigirSedeDePyme(pymeId, sedeId);
 
   return prisma.pyme_membresia.update({
     where: { id: membresia.id },
@@ -267,14 +275,17 @@ const removeMiembro = async (pymeId, miembroId) => {
 // (activo: false), pero resuelto contra la membresía del propio usuario en
 // vez de un miembroId — así "Mis PYMES" no necesita conocer el id interno
 // de la membresía, solo el id de la PYME que ya tiene en pantalla.
+// Cierra todas sus membresías aceptadas en esa PYME (puede tener una por sede);
+// una invitación sin responder se deja para que la acepte o la rechace.
 const leaveMembresia = async (pymeId, user) => {
-  const membresia = await prisma.pyme_membresia.findFirst({
-    where: { pymeId: Number(pymeId), userId: user.id, activo: true, estado: 'ACEPTADA' },
-  });
-  if (!membresia) throw new ApiError(404, 'No sos miembro de esta PYME');
-  if (membresia.rol === 'OWNER') throw new ApiError(400, 'El dueño no puede abandonar su propia PYME');
+  const vigentes = { pymeId: Number(pymeId), userId: user.id, activo: true, estado: 'ACEPTADA' };
+  const membresias = await prisma.pyme_membresia.findMany({ where: vigentes });
+  if (!membresias.length) throw new ApiError(404, 'No sos miembro de esta PYME');
+  if (membresias.some((m) => m.rol === 'OWNER')) {
+    throw new ApiError(400, 'El dueño no puede abandonar su propia PYME');
+  }
 
-  await prisma.pyme_membresia.update({ where: { id: membresia.id }, data: { activo: false } });
+  await prisma.pyme_membresia.updateMany({ where: vigentes, data: { activo: false } });
   return true;
 };
 
