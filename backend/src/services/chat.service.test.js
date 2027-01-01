@@ -4,6 +4,7 @@ const chatService = require('./chat.service');
 
 const {
   detectarIntencion,
+  formatearStockBajo,
   extraerProductoDecision,
   extraerProductoAclaracion,
   normalizarTexto,
@@ -53,6 +54,81 @@ test('clasifica decisiones de compra sin confundir mas con producto', () => {
 test('clasifica reposicion y resumen', () => {
   assert.equal(detectarIntencion('que productos necesitan reposicion?'), 'reorder_alerts');
   assert.equal(detectarIntencion('hazme un resumen'), 'dashboard_summary');
+});
+
+test('preguntar que productos estan bajos lista los que no llegan al minimo', () => {
+  for (const mensaje of [
+    '¿Qué productos están bajos?', // sugerencia del propio chat
+    'que productos estan bajos de stock?',
+    'hay algun producto bajo?',
+    'productos por debajo del minimo',
+    'cuales son los productos criticos?',
+    'que esta bajo',
+    'stock bajo',
+    'hay stock bajo?',
+    'hay alertas de stock?',
+    'que productos tienen stock bajo?',
+    'productos con poco stock',
+    'productos sin stock',
+    'que productos estan agotados',
+    'que se me esta acabando',
+    'que me falta',
+    'que productos de aseo estan bajos',
+  ]) {
+    const r = interpretarMensaje(mensaje);
+    assert.equal(r.intent, 'LOW_STOCK', mensaje);
+    assert.equal(r.tool, 'alertas_stock', mensaje);
+    assert.equal(r.productName, null, mensaje);
+    assert.equal(parseMessage(mensaje).intent, 'consultar_alertas', mensaje);
+  }
+  assert.ok(validateParsedIntent(parseMessage('que productos estan bajos?')));
+});
+
+test('preguntar por agotados no presenta como agotado lo que aun tiene stock', () => {
+  const item = (producto, stockActual) => ({ producto, stockActual, stockMinimo: 8, deficit: 8 - stockActual });
+  const con = (...data) => ({ success: true, data });
+  assert.match(formatearStockBajo(con(item('Leche', 5)), 'productos sin stock'), /^No hay productos agotados\. Estos están por debajo del mínimo:\nLeche: 5/);
+  const mixto = formatearStockBajo(con(item('Sal', 0), item('Leche', 5)), 'que productos estan agotados?');
+  assert.match(mixto, /Sal/);
+  assert.doesNotMatch(mixto, /Leche/);
+  assert.equal(formatearStockBajo(con(), 'productos en cero'), 'No hay productos agotados.');
+  assert.match(formatearStockBajo(con(item('Leche', 5)), 'que productos estan bajos?'), /^Leche: 5/);
+});
+
+test('pedir que comprar o reponer sigue sugiriendo cantidades', () => {
+  for (const mensaje of [
+    'que debo reordenar?',
+    'que productos debo reponer?',
+    'que productos bajos debo reponer?',
+    'que productos necesito comprar?',
+  ]) {
+    assert.equal(interpretarMensaje(mensaje).tool, 'sugerir_reorden', mensaje);
+  }
+});
+
+test('"bajos" referido a precio, margen o ventas no es stock bajo', () => {
+  for (const mensaje of [
+    'que productos tienen precios bajos?',
+    'productos con margenes bajos',
+    'que productos tienen costos bajos?',
+    'que productos tienen el precio mas bajo?',
+    'que productos estan bajos de precio?',
+    'productos bajos en azucar',
+  ]) {
+    assert.ok(!['low_stock', 'reorder_alerts'].includes(detectarIntencion(mensaje)), mensaje);
+  }
+});
+
+test('un saludo no se traga la pregunta que viene despues', () => {
+  assert.equal(interpretarMensaje('buenos días, ¿qué productos están bajos?').intent, 'LOW_STOCK');
+  const stock = interpretarMensaje('hola cuanta leche hay');
+  assert.equal(stock.intent, 'STOCK');
+  assert.equal(stock.productName, 'leche');
+  assert.equal(interpretarMensaje('Hola! cuanto vendi hoy').intent, 'SALES');
+  assert.equal(interpretarMensaje('hola, cuanto cuesta la leche').intent, 'UNKNOWN');
+  for (const saludo of ['hola', 'holaaa', 'hola, como estas?', 'buenas tardes', 'hola que tal', 'buenos dias amigo']) {
+    assert.equal(interpretarMensaje(saludo).intent, 'GREETING', saludo);
+  }
 });
 
 test('clasifica ventas contextuales', () => {

@@ -526,6 +526,28 @@ test('REORDER global ("que debo reordenar") no llama al piloto de Ollama', async
   }
 });
 
+test('"que productos estan bajos" lista solo los que no llegan al minimo, sin Ollama', async () => {
+  const mockLLM = makeMockLLM({});
+  const originalLLM = chatService.llm;
+  chatService.llm = mockLLM;
+  chatService.limpiarHistorial(TEST_USER.id);
+
+  try {
+    const bajos = await inventarioService.list(TEST_USER, { alertas: 'true' });
+    const r = await chatService.procesarMensaje(TEST_USER, '¿Qué productos están bajos?');
+    if (bajos.length === 0) {
+      assert.match(r, /No hay productos con stock bajo/);
+    } else {
+      assert.equal(r.split('\n').length, Math.min(bajos.length, 10));
+      for (const inv of bajos.slice(0, 10)) assert.ok(r.includes(inv.producto.nombre), inv.producto.nombre);
+    }
+    assert.equal(mockLLM.callCount, 0);
+  } finally {
+    chatService.llm = originalLLM;
+    chatService.limpiarHistorial(TEST_USER.id);
+  }
+});
+
 /**
  * Caso reportado: "ok y el menos?" como UN SOLO mensaje (no dos turnos).
  * mockLLM vacio: si Ollama fuera llamado, el test falla ruidosamente.
@@ -1152,7 +1174,7 @@ test('una tool sin parametros acepta argumentos vacios o nulos', async () => {
 // --- PERMISOS: el asistente respeta la misma matriz de roles que las pantallas ---
 const prisma = require('../lib/prisma');
 const EMPLEADO = { id: -5, rol: 'COMERCIANTE' };
-const SIN_PERMISO = 'Tu rol no tiene permiso para ver esa información.';
+const SIN_PERMISO = 'Tu rol no tiene permiso para ver esa información. Escribe «¿qué puedo hacer?» y te digo qué puedes consultar.';
 
 // Ejecuta `fn` como un empleado con esos roles (uno por PYME) sin escribir en
 // la base: solo se simulan sus membresías; productos y ventas son los del seed.
@@ -1225,6 +1247,22 @@ test('PERMISOS: un ANALISTA y el dueño siguen viendo la información financiera
   };
   await comoEmpleado(['ANALISTA'], () => verificar(EMPLEADO));
   await verificar(TEST_USER);
+});
+
+test('PERMISOS: "que puedo hacer" responde segun el rol de quien pregunta', async () => {
+  await comoEmpleado(['VENDEDOR'], async () => {
+    const [r] = await preguntarSinLLM(['¿Qué puedo hacer?'], EMPLEADO);
+    assert.match(r, /Vendedor/);
+    assert.match(r, /no incluye.*ganancias y gastos/);
+  });
+  await comoEmpleado(['INVENTARIO'], async () => {
+    const [r] = await preguntarSinLLM(['por que no puedo ver las ventas'], EMPLEADO);
+    assert.match(r, /Inventario/);
+    assert.match(r, /no incluye.*ventas/);
+  });
+  const [dueno] = await preguntarSinLLM(['ayuda'], TEST_USER);
+  assert.match(dueno, /Dueño/);
+  assert.doesNotMatch(dueno, /no incluye/);
 });
 
 test('PERMISOS: con varias PYMES solo se suman aquellas donde el rol lo permite', async () => {

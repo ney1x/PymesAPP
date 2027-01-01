@@ -75,11 +75,11 @@ export default function Layout() {
 
   const pymeActual = pymes.data?.pymes?.find((p) => String(p.id) === String(pymeSeleccionada));
 
-  const navItems = NAV_LEFT.filter((item) => {
-    if (!item.requiere) return true;
-    if (pymeSeleccionada) return puede(pymeActual?.miRoles, item.requiere);
-    return puedeEnAlguna(pymes.data?.pymes, item.requiere);
-  });
+  const tiene = (capacidad) => (pymeSeleccionada
+    ? puede(pymeActual?.miRoles, capacidad)
+    : puedeEnAlguna(pymes.data?.pymes, capacidad));
+
+  const navItems = NAV_LEFT.filter((item) => !item.requiere || tiene(item.requiere));
 
   const handleLogout = () => {
     setProfileOpen(false);
@@ -260,11 +260,7 @@ export default function Layout() {
         </main>
       </div>
 
-      <ChatWidget
-        puedeCrearProducto={pymeSeleccionada
-          ? puede(pymeActual?.miRoles, 'gestionarProductos')
-          : puedeEnAlguna(pymes.data?.pymes, 'gestionarProductos')}
-      />
+      <ChatWidget tiene={tiene} />
     </div>
   );
 }

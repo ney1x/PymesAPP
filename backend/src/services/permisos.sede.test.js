@@ -25,7 +25,7 @@ const NORTE = 501;
 const SUR = 502;
 const EMPLEADO = { id: -5, rol: 'COMERCIANTE' };
 const DUENO = { id: -6, rol: 'COMERCIANTE' };
-const SIN_PERMISO = 'Tu rol no tiene permiso para ver esa información.';
+const SIN_PERMISO = 'Tu rol no tiene permiso para ver esa información. Escribe «¿qué puedo hacer?» y te digo qué puedes consultar.';
 
 const producto = (id, nombre, sedeId) => ({
   id, nombre, codigo: `P${id}`, categoria: null, pymeId: PYME, sedeId, precioVenta: 10, costo: 5, costoCaja: 50, estado: 'ACTIVO', inventario: null,

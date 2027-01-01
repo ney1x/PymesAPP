@@ -9,12 +9,13 @@ const dashboardService = require('./dashboard.service');
 const ventasService = require('./ventas.service');
 const contabilidadService = require('./contabilidad.service');
 const preguntasService = require('./preguntas.service');
-const { pymeIdsConCapacidad, capacidadEnTodas } = require('./permisos');
+const { pymeIdsConCapacidad, capacidadEnTodas, rolesPorPyme } = require('./permisos');
 const { accesoCondiciones, cumpleAcceso } = require('./acceso.util');
 const { factorBase } = require('../lib/unidades.util');
 const { detectarPeriodo, quitarPeriodo } = require('../lib/periodoTexto.util');
 const { detectarDuda } = require('../chat/dudas');
 const { crearAltaProducto } = require('../chat/crearProducto');
+const { esPreguntaDeAyuda, textoAyuda } = require('../chat/ayudaRol');
 const prisma = require('../lib/prisma');
 const pymesService = require('./pymes.service');
 const { ACTIVO } = require('../lib/productoActivo.util');
@@ -199,7 +200,7 @@ const MENSAJE_ERROR = 'No pude obtener esa información en este momento. Intént
 const SIN_PERMISO = Object.freeze({
   success: false,
   sinPermiso: true,
-  mensaje: 'Tu rol no tiene permiso para ver esa información.',
+  mensaje: 'Tu rol no tiene permiso para ver esa información. Escribe «¿qué puedo hacer?» y te digo qué puedes consultar.',
 });
 
 // El asistente aplica la misma matriz de roles que las pantallas. Es true si el
@@ -628,17 +629,49 @@ function esConsultaRankingRentabilidad(normalized) {
   return tieneTemaRentabilidad && direccionRanking(normalized) !== null;
 }
 
+/**
+ * "¿Qué productos están bajos?": pide los que no llegan al mínimo
+ * (alertas_stock), no cuánto comprar (sugerir_reorden, que mira la demanda y
+ * también propone productos con stock de sobra).
+ *
+ * Vale si la frase solo habla de eso: una palabra de más ("precios", "azúcar",
+ * el nombre de un producto) significa que pregunta otra cosa.
+ */
+const STOCK_BAJO = /\b(?:baj(?:[oa]s?|it[oa]s?)|debajo|(?:al|en el) minimo|critic[oa]s?|agotad[oa]s?|agotando|acabando|faltan?|pocos|(?:poco|sin) stock|en (?:cero|rojo)|alertas? de stock)\b/;
+const PALABRAS_STOCK_BAJO = new Set(('q que cual cuales cuantos hay tengo tenemos tiene tienen queda quedan esta estan tan son es llegaron '
+  + 'lo los la las me se nos mi mis algo algun alguno algunos de del en el al con por una un y muy ya ahora hoy favor tienda negocio lista '
+  + 'dame dime muestrame hazme ver producto productos articulo articulos stock inventario existencias '
+  + 'poco pocos sin cero rojo minimo alerta alertas').split(' '));
+
+function esConsultaStockBajo(normalized) {
+  if (!STOCK_BAJO.test(normalized)) return false;
+  if (/\b(reponer|reposicion|reordenar|comprar|pedir)\b/.test(normalized)) return false;
+  if (normalized.split(/[^a-z0-9ñ]+/).every((p) => !p || STOCK_BAJO.test(p) || PALABRAS_STOCK_BAJO.has(p))) return true;
+  // "qué productos de aseo están bajos"
+  return /\b(productos|articulos)\b.*\bestan (?:muy )?(?:bajos|criticos|agotados)$/.test(normalized.replace(/[^a-z0-9ñ]+$/, ''));
+}
+
+// "Agotado" es cero, no "bajo": se responde eso y, si no hay, los que van quedando.
+function formatearStockBajo(result, mensaje) {
+  const todos = formatearResultadoTool('alertas_stock', result);
+  if (!/\b(?:agotad[oa]s?|sin stock|en cero)\b/.test(normalizarTexto(mensaje))) return todos;
+  const agotados = result.data.filter((item) => item.stockActual <= 0);
+  if (agotados.length > 0) return formatearResultadoTool('alertas_stock', { ...result, data: agotados });
+  return result.data.length > 0 ? `No hay productos agotados. Estos están por debajo del mínimo:\n${todos}` : 'No hay productos agotados.';
+}
+
 function detectarIntencion(mensaje) {
   const normalized = normalizarTexto(mensaje).trim();
 
-  if (/^(hola|buenas|buenos dias|buenas tardes|buenas noches)([!, .].*)?$/.test(normalized)) return 'greeting';
+  if (/^(hola+|buenas|buenos dias|buenas tardes|buenas noches)([!, .].*)?$/.test(normalized)) return 'greeting';
   if (/^(gracias|muchas gracias|te agradezco)([!, .].*)?$/.test(normalized)) return 'conversational';
-  if (/\b(ayuda|que puedes hacer|como puedes ayudar|capacidades)\b/.test(normalized)) return 'help';
+  if (esPreguntaDeAyuda(normalized)) return 'help';
   if (detectarResumenContabilidad(mensaje)) return 'contabilidad_summary';
   if (detectarResumenDashboard(mensaje)) return 'dashboard_summary';
   if (esConsultaRankingVentas(normalized)) return direccionRanking(normalized) === 'MIN' ? 'bottom_product' : 'top_product';
   if (esConsultaRankingRentabilidad(normalized)) return direccionRanking(normalized) === 'MIN' ? 'bottom_profit_product' : 'top_profit_product';
-  if (/\b(productos?|articulos?)\b.*\b(reposicion|reponer|reordenar|bajo|minimo|criticos?)\b|\b(alertas?|reponer|reordenar|reposicion)\b|\bque\s+(?:deberia|debo|conviene)\s+(?:comprar|pedir)\b|\bque\s+productos?\s+(?:necesito|debo|deberia|conviene)\s+(?:comprar|pedir)\b|\b(?:lista|sugerencia)\s+de\s+(?:compras?|pedido)\b/.test(normalized)) return 'reorder_alerts';
+  if (esConsultaStockBajo(normalized)) return 'low_stock';
+  if (/\b(productos?|articulos?)\b.*\b(reposicion|reponer|reordenar)\b|\b(alertas?|reponer|reordenar|reposicion)\b|\bque\s+(?:deberia|debo|conviene)\s+(?:comprar|pedir)\b|\bque\s+productos?\s+(?:necesito|debo|deberia|conviene)\s+(?:comprar|pedir)\b|\b(?:lista|sugerencia)\s+de\s+(?:compras?|pedido)\b/.test(normalized)) return 'reorder_alerts';
   if (esDecisionCompra(mensaje)) return 'purchase_decision';
   if (detectarConsultaVentasHistoricas(mensaje) || /\b(como estan|resumen de)\b.*\bventas?\b/.test(normalized) || /\b(cuanto|cuanta|cuantos|cuantas)\b.*\b(vendi|vendio|ventas?)\b/.test(normalized)) return 'sales_summary';
   if (detectarConsultaPrediccion(mensaje)) return 'prediction_query';
@@ -654,6 +687,7 @@ function parseMessage(mensaje) {
     prediction_query: 'predecir_demanda',
     purchase_decision: 'decidir_compra',
     reorder_alerts: 'consultar_reorden',
+    low_stock: 'consultar_alertas',
     dashboard_summary: 'resumen_inventario',
     conversational: 'thanks',
   };
@@ -666,7 +700,7 @@ function parseMessage(mensaje) {
 
 function validateParsedIntent(parsed) {
   if (!parsed || typeof parsed !== 'object') return null;
-  const validIntents = new Set(['greeting', 'thanks', 'help', 'consultar_stock', 'consultar_ventas', 'predecir_demanda', 'decidir_compra', 'consultar_reorden', 'resumen_inventario', 'product_lookup', 'unknown']);
+  const validIntents = new Set(['greeting', 'thanks', 'help', 'consultar_stock', 'consultar_ventas', 'predecir_demanda', 'decidir_compra', 'consultar_reorden', 'consultar_alertas', 'resumen_inventario', 'product_lookup', 'unknown']);
   if (!validIntents.has(parsed.intent)) return null;
   if (parsed.productQuery != null) {
     const product = normalizarTexto(parsed.productQuery);
@@ -866,6 +900,19 @@ function despojarMuletillaInicial(mensaje) {
 }
 
 /**
+ * "hola, ¿cuánta leche hay?" -> "¿cuánta leche hay?": sin esto se respondía solo
+ * el saludo. "hola, ¿cómo estás?" o "buenos días amigo" siguen siendo saludos.
+ */
+function despojarSaludo(mensaje) {
+  const resto = mensaje.match(/^[\s¡!]*(?:hola+|buenas(?:\s+(?:tardes|noches))?|buenos\s+d[ií]as)[\s,.;:!]+(.+)$/i)?.[1];
+  if (!resto) return mensaje;
+  const normalized = normalizarTexto(resto).replace(/^[¿¡\s]+/, '');
+  const esPregunta = !['unknown', 'greeting', 'conversational'].includes(detectarIntencion(resto))
+    || (normalized.split(/\s+/).length > 2 && !/^(?:como (?:estas?|vas?|te va|andas)|que (?:tal|mas))\b/.test(normalized));
+  return esPregunta ? resto : mensaje;
+}
+
+/**
  * Resuelve una respuesta si/no cuando hay un CONFIRM_CONTINUE pendiente
  * (se guarda en el mismo pendingIntents que ya existia para AMBIGUOUS_INTENT
  * y purchase_decision — no es un sistema paralelo). Se dispara SOLO cuando
@@ -930,6 +977,7 @@ const TOOL_BY_INTENT = {
   STOCK: 'consultar_stock',
   SALES: 'consultar_ventas_producto',
   REORDER: 'sugerir_reorden',
+  LOW_STOCK: 'alertas_stock',
   PREDICTION: 'predecir_demanda',
   SUMMARY: 'resumen_dashboard',
   CONTABILIDAD: 'resumen_contabilidad',
@@ -1011,6 +1059,7 @@ function detectarIntencionActual(mensaje) {
     sales_summary: 'SALES',
     purchase_decision: 'REORDER',
     reorder_alerts: 'REORDER',
+    low_stock: 'LOW_STOCK',
     dashboard_summary: 'SUMMARY',
     contabilidad_summary: 'CONTABILIDAD',
     prediction_query: 'PREDICTION',
@@ -1086,7 +1135,7 @@ function interpretarMensaje(mensajeOriginal, context = {}) {
   // de clasificar. Sin esto, "ok " como prefijo rompe detectarContinuacion()
   // (exige que el mensaje empiece con "y"/"de"/...) y el mensaje cae a
   // UNKNOWN en vez de heredar/voltear el intent de ranking.
-  const mensaje = despojarMuletillaInicial(mensajeOriginal);
+  const mensaje = despojarMuletillaInicial(despojarSaludo(mensajeOriginal));
   const intentStartedAt = Date.now();
   const current = detectarIntencionActual(mensaje);
   const intentMs = Date.now() - intentStartedAt;
@@ -1896,6 +1945,16 @@ class ChatService {
       return respuesta;
     }
 
+    // Antes que las lecciones: lo que puede hacer depende de su rol, no de un texto fijo.
+    const inicial = interpretarMensaje(mensaje);
+    if (inicial.intent === 'HELP') {
+      const respuesta = inicial.detected === 'conversational'
+        ? '¡Con gusto! ¿Necesitas algo más?'
+        : textoAyuda(await rolesPorPyme(user));
+      this._saveDirectExchange(user.id, mensaje, respuesta);
+      return respuesta;
+    }
+
     const anterior = this.ultimaDuda.get(user.id);
     this.ultimaDuda.delete(user.id);
     const duda = this._lecciones()
@@ -1936,12 +1995,6 @@ class ChatService {
 
     if (interpretation.intent === 'GREETING') {
       const respuesta = '¡Hola! ¿En qué puedo ayudarte con tu inventario?';
-      this._saveDirectExchange(user.id, mensaje, respuesta);
-      return respuesta;
-    }
-
-    if (interpretation.intent === 'HELP') {
-      const respuesta = 'Puedo consultar stock, ventas, predicciones, alertas, reordenes y resúmenes de tu inventario. También puedo crear un producto: escribe «crear producto».';
       this._saveDirectExchange(user.id, mensaje, respuesta);
       return respuesta;
     }
@@ -2037,6 +2090,15 @@ class ChatService {
       const respuesta = formatearResultadoTool('resumen_contabilidad', result, {});
       this._saveDirectExchange(user.id, mensaje, respuesta);
       console.log(`[CHAT] ollama: 0ms | total: ${Date.now() - requestStartedAt}ms`);
+      return respuesta;
+    }
+
+    if (interpretation.intent === 'LOW_STOCK') {
+      const toolStartedAt = Date.now();
+      const result = await tool_alertasStock({ user });
+      const respuesta = formatearStockBajo(result, mensaje);
+      this._saveDirectExchange(user.id, mensaje, respuesta);
+      console.log(`[CHAT] tool: ${Date.now() - toolStartedAt}ms (alertas_stock) | ollama: 0ms | total: ${Date.now() - requestStartedAt}ms`);
       return respuesta;
     }
 
@@ -2219,6 +2281,7 @@ class ChatService {
 module.exports = new ChatService();
 module.exports.__testables = {
   detectarIntencion,
+  formatearStockBajo,
   extraerProductoDecision,
   extraerProductoAclaracion,
   normalizarTexto,
