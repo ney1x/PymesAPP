@@ -14,6 +14,10 @@ const { accesoCondiciones, cumpleAcceso } = require('./acceso.util');
 const { factorBase } = require('../lib/unidades.util');
 const { detectarPeriodo, quitarPeriodo } = require('../lib/periodoTexto.util');
 const { detectarDuda } = require('../chat/dudas');
+const { crearAltaProducto } = require('../chat/crearProducto');
+const prisma = require('../lib/prisma');
+const pymesService = require('./pymes.service');
+const { ACTIVO } = require('../lib/productoActivo.util');
 const { obtenerRedactor } = require('../lib/rag/respuesta');
 
 // Cantidad legible: "12 unidades" o, para granel (stock en g/ml), "59,3 lb".
@@ -1530,6 +1534,24 @@ const INTENCIONES_SIN_DATOS = new Set(['unknown', 'greeting', 'help', 'conversat
 const esConsultaDeDatos = (mensaje) => !INTENCIONES_SIN_DATOS.has(detectarIntencion(mensaje));
 const MENSAJE_SIN_LECCION = 'Todavía no sé responder eso. Puedo explicarte cómo usar la app y consultar tu stock, ventas, predicciones, alertas y qué reordenar.';
 
+const altaProducto = crearAltaProducto({
+  negocios: async (user) => {
+    const ids = await pymeIdsConCapacidad(user, 'gestionarProductos'); // null = todas
+    return prisma.pyme.findMany({
+      where: ids ? { id: { in: ids } } : {}, select: { id: true, nombre: true }, orderBy: { nombre: 'asc' },
+    });
+  },
+  sedes: (user, pymeId) => pymesService.sedesDestino(user, pymeId, 'gestionarProductos'),
+  // También cuenta el código de caja: el escáner debe resolver a un solo producto.
+  codigoEnUso: async (pymeId, codigo) => {
+    const usado = await prisma.producto.findFirst({ where: { pymeId, ...ACTIVO, OR: [{ codigo }, { codigoCaja: codigo }] } });
+    return usado?.nombre ?? null;
+  },
+  crear: (user, datos) => productosService.create(user, datos),
+});
+
+const NO_ES_ESO = 'No es lo que busco';
+
 class ChatService {
   constructor() {
     this.llm = null;
@@ -1538,6 +1560,8 @@ class ChatService {
     this.pendingIntents = new Map();
     // Último intercambio por usuario, solo si fue una duda: { duda, respuesta }.
     this.ultimaDuda = new Map();
+    // Temas ofrecidos en la última respuesta, por usuario: { duda, temas: [{ titulo, texto }] }.
+    this.temasOfrecidos = new Map();
     // undefined = según la configuración; las pruebas inyectan el suyo.
     this.lecciones = undefined;
     this.registrarPregunta = preguntasService.registrar;
@@ -1584,9 +1608,10 @@ class ChatService {
   async _responderDuda(user, mensaje, { tipo, dato, duda }, anterior, signal) {
     this.pendingIntents.delete(user.id);
     const bloqueDato = tipo === 'mixta' ? await this._procesarMensajeInterno(user, dato, signal) : null;
-    const { estado, texto } = await this._lecciones().responder({
+    const { estado, texto, relacionadas } = await this._lecciones().responder({
       duda, anterior, seguimiento: tipo === 'seguimiento', signal,
     });
+    if (relacionadas) this.temasOfrecidos.set(user.id, { duda, temas: relacionadas });
     console.log(`[CHAT][LECCIONES] tipo=${tipo} estado=${estado}`);
     if (estado === 'fallo') return bloqueDato;
     const explicacion = estado === 'respondida' ? texto : MENSAJE_SIN_LECCION;
@@ -1595,6 +1620,27 @@ class ChatService {
     const respuesta = bloqueDato ? `${bloqueDato}\n\n${explicacion}` : explicacion;
     this._saveDirectExchange(user.id, mensaje, respuesta);
     return respuesta;
+  }
+
+  // El usuario pulsó un tema de la última respuesta. null si escribió otra cosa.
+  async _elegirTema(user, mensaje, { duda, temas }) {
+    const elegido = temas.find((t) => t.titulo === mensaje.trim());
+    if (!elegido && mensaje.trim() !== NO_ES_ESO) return null;
+    if (elegido) {
+      this.temasOfrecidos.set(user.id, { duda, temas: temas.filter((t) => t !== elegido) });
+      this.ultimaDuda.set(user.id, { duda: elegido.titulo, respuesta: elegido.texto });
+    } else {
+      await this._registrarSinLeccion(duda);
+    }
+    const respuesta = elegido ? elegido.texto : MENSAJE_SIN_LECCION;
+    this._saveDirectExchange(user.id, mensaje, respuesta);
+    return respuesta;
+  }
+
+  _conTemas(userId, respuesta) {
+    const oferta = this.temasOfrecidos.get(userId);
+    if (!oferta) return respuesta;
+    return { respuesta, opciones: [...oferta.temas.map((t) => t.titulo), NO_ES_ESO].map((texto) => ({ texto })) };
   }
 
   _getHistory(userId) {
@@ -1782,17 +1828,42 @@ class ChatService {
    * bloquea entre usuarios distintos — cada uno tiene su propia cola.
    * `signal` es opcional (AbortSignal del request HTTP, ver chat.routes.js)
    * y llega hasta el fetch a Ollama para cancelar requests huerfanos.
+   * Devuelve el texto o, al crear un producto paso a paso o responder con una
+   * lección, { respuesta, opciones } con los botones que se ofrecen y `productoCreado`. `pymeId` es el negocio elegido en pantalla.
    */
-  async procesarMensaje(user, mensaje, signal) {
+  async procesarMensaje(user, mensaje, signal, { pymeId } = {}) {
     const previous = this.userQueues.get(user.id) || Promise.resolve();
     // El detalle técnico (consulta, tablas, ids) se queda en el log.
-    const procesar = () => this._procesarMensajeInterno(user, mensaje, signal).catch((err) => {
+    const procesar = () => this._atenderMensaje(user, mensaje, signal, pymeId).catch((err) => {
       console.error('[chat] Error procesando el mensaje:', err);
       return MENSAJE_ERROR;
     });
     const queued = previous.then(procesar, procesar);
     this.userQueues.set(user.id, queued.catch(() => {}));
     return queued;
+  }
+
+  async _atenderMensaje(user, mensaje, signal, pymeId) {
+    // Primero los temas: un título como "Agregar un producto nuevo" no es una orden.
+    const oferta = this.temasOfrecidos.get(user.id);
+    this.temasOfrecidos.delete(user.id);
+    const tema = oferta && await this._elegirTema(user, mensaje, oferta);
+    if (tema) return this._conTemas(user.id, tema);
+
+    const alta = await altaProducto.atender(user, mensaje, { pymeId });
+    if (!alta) return this._conTemas(user.id, await this._procesarMensajeInterno(user, mensaje, signal));
+    const { interrupcion, producto, opciones } = alta;
+    if (interrupcion) {
+      const respuesta = await this._procesarMensajeInterno(user, mensaje, signal);
+      this.temasOfrecidos.delete(user.id);
+      return { respuesta: `${respuesta}\n\n${alta.respuesta}`, opciones };
+    }
+    // Lo que se hablaba antes ya no es el contexto: "sí" o "50" son de este proceso.
+    this.pendingIntents.delete(user.id);
+    this.ultimaDuda.delete(user.id);
+    if (producto) this._rememberProduct(user.id, producto, 'STOCK', 'consultar_stock');
+    this._saveDirectExchange(user.id, mensaje, alta.respuesta);
+    return { respuesta: alta.respuesta, opciones, productoCreado: Boolean(producto) };
   }
 
   async _procesarMensajeInterno(user, mensaje, signal) {
@@ -1870,7 +1941,7 @@ class ChatService {
     }
 
     if (interpretation.intent === 'HELP') {
-      const respuesta = 'Puedo consultar stock, ventas, predicciones, alertas, reordenes y resúmenes de tu inventario.';
+      const respuesta = 'Puedo consultar stock, ventas, predicciones, alertas, reordenes y resúmenes de tu inventario. También puedo crear un producto: escribe «crear producto».';
       this._saveDirectExchange(user.id, mensaje, respuesta);
       return respuesta;
     }
@@ -2068,8 +2139,9 @@ class ChatService {
     // Una duda sin las palabras habituales ("¿se puede vender fiado?") llega hasta
     // aquí. Va después de las herramientas para no quitarles una consulta de datos.
     if (!duda && this._lecciones()) {
-      const { estado, texto } = await this._lecciones().responder({ duda: mensaje, signal });
+      const { estado, texto, relacionadas } = await this._lecciones().responder({ duda: mensaje, exigente: true, signal });
       if (estado === 'respondida') {
+        if (relacionadas) this.temasOfrecidos.set(user.id, { duda: mensaje, temas: relacionadas });
         this.ultimaDuda.set(user.id, { duda: mensaje, respuesta: texto });
         this._saveDirectExchange(user.id, mensaje, texto);
         return texto;
@@ -2139,6 +2211,8 @@ class ChatService {
     this.productContext.delete(userId);
     this.pendingIntents.delete(userId);
     this.ultimaDuda.delete(userId);
+    this.temasOfrecidos.delete(userId);
+    altaProducto.descartar(userId);
   }
 }
 

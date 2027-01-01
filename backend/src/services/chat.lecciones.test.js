@@ -112,4 +112,36 @@ test('un seguimiento se registra junto a la duda anterior para que se entienda',
   assert.deepEqual(registradas, ['¿Cómo anulo? → ¿Y si me equivoco?']);
 });
 
+const TEMAS = () => ({
+  estado: 'respondida', texto: 'Vuelto\nAsí.', relacionadas: [{ titulo: 'Agregar un producto nuevo', texto: 'Agregar\nAsá.' }, { titulo: 'Caja', texto: 'Caja\nAcá.' }],
+});
+const botones = (r) => (r.opciones || []).map((o) => o.texto);
+
+test('ofrece otros temas, y elegir uno lo muestra sin buscar de nuevo ni empezar otra acción', async () => {
+  const { respuestas: [primera, segunda, tercera], pedidos } = await conversar(
+    TEMAS, ['¿Cómo doy el vuelto?', 'Agregar un producto nuevo', 'Caja'],
+  );
+  assert.equal(primera.respuesta, 'Vuelto\nAsí.');
+  assert.deepEqual(botones(primera), ['Agregar un producto nuevo', 'Caja', 'No es lo que busco']);
+  assert.equal(segunda.respuesta, 'Agregar\nAsá.');
+  assert.deepEqual(botones(segunda), ['Caja', 'No es lo que busco']);
+  assert.equal(tercera.respuesta, 'Caja\nAcá.');
+  assert.equal(pedidos.length, 1);
+});
+
+test('"No es lo que busco" registra la duda original; los botones valen solo para la última respuesta', async () => {
+  const no = await conversar(TEMAS, ['¿Cómo doy el vuelto?', 'No es lo que busco']);
+  assert.deepEqual(no.registradas, ['¿Cómo doy el vuelto?']);
+  assert.match(no.respuestas[1], /^Todavía no sé/);
+  const viejo = await conversar(TEMAS, ['¿Cómo doy el vuelto?', '¿Cuánto vendí hoy?', 'Agregar un producto nuevo']);
+  assert.match(viejo.respuestas[2].respuesta, /Vamos a crear un producto/);
+});
+
+test('una duda a mitad de crear un producto se responde y conserva los botones de ese proceso', async () => {
+  const { respuestas } = await conversar(TEMAS, ['crear producto', '¿Cómo doy el vuelto?', 'Cancelar']);
+  assert.match(respuestas[1].respuesta, /^Vuelto\nAsí\.[\s\S]*Seguimos con el producto/);
+  assert.ok(!botones(respuestas[1]).includes('Caja'));
+  assert.match(respuestas[2].respuesta, /Cancelado/);
+});
+
 test.after(() => require('../lib/prisma').$disconnect());

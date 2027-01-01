@@ -9,8 +9,10 @@ function createLLMProvider() {
 
   const providerName = env.llmProvider || 'ollama';
 
+  // El chat lo trata como un modelo caído y sigue con sus respuestas fijas.
+  if (providerName === 'ninguno') throw new Error('Chat sin modelo de lenguaje (LLM_PROVIDER=ninguno)');
   if (providerName !== 'ollama') {
-    throw new Error(`Proveedor LLM no soportado: ${providerName}. Solo 'ollama' está disponible.`);
+    throw new Error(`Proveedor LLM no soportado: ${providerName}. Usa 'ollama' o 'ninguno'.`);
   }
 
   const baseUrl = env.ollamaUrl || 'http://ollama:11434/v1';

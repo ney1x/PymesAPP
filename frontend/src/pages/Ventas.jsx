@@ -28,7 +28,7 @@
  * venta suelta por línea.
  */
 import React, { useState, useRef, useEffect } from 'react';
-import { facturasApi, productosApi, pymesApi } from '../api';
+import { facturasApi, productosApi, pymesApi, PRODUCTOS_CAMBIARON } from '../api';
 import { useAsync } from '../hooks/useAsync';
 import { Spinner, ErrorBox, PageHeader, Button, EmptyState, money, date } from '../components/ui';
 import { IconCamera, IconPlus, IconMinus, IconClose, IconChevronRight, IconCheck } from '../components/Icons';
@@ -134,6 +134,10 @@ export default function Ventas() {
     () => productosApi.list({ ...(filtroPymeId ? { pymeId: filtroPymeId } : {}), ...(filtroSedeId ? { sedeId: filtroSedeId } : {}) }),
     [filtroPymeId, filtroSedeId]
   );
+  useEffect(() => {
+    window.addEventListener(PRODUCTOS_CAMBIARON, productos.run);
+    return () => window.removeEventListener(PRODUCTOS_CAMBIARON, productos.run);
+  }, [productos.run]);
   // El listado trae las sedes de todos sus roles: solo se venden los productos de
   // las sedes donde vende, y solo se les cambia el código donde los gestiona.
   const productosVenta = (productos.data?.productos || [])

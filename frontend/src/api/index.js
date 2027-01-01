@@ -118,8 +118,15 @@ export const reordenApi = {
   list: (params) => client.get('/reorden', { params }),
 };
 
+// El chat puede crear productos: la pantalla abierta debajo recarga su lista.
+export const PRODUCTOS_CAMBIARON = 'productos-cambiaron';
+
 export const chatApi = {
-  enviar: (mensaje, config) => client.post('/chat', { mensaje }, config),
+  enviar: async (mensaje, pymeId, config) => {
+    const res = await client.post('/chat', { mensaje, ...(pymeId ? { pymeId: Number(pymeId) } : {}) }, config);
+    if (res.productoCreado) window.dispatchEvent(new Event(PRODUCTOS_CAMBIARON));
+    return res;
+  },
   limpiarHistorial: () => client.delete('/chat/historial'),
 };
 

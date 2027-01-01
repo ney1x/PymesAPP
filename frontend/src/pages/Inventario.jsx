@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { inventarioApi, productosApi, pymesApi } from '../api';
+import { inventarioApi, productosApi, pymesApi, PRODUCTOS_CAMBIARON } from '../api';
 import { useAsync } from '../hooks/useAsync';
 import { Spinner, ErrorBox, Badge, Modal, Button, IconButton, EmptyState } from '../components/ui';
 import { IconPlus, IconMinus, IconEdit, IconTrash, IconSearch, IconCheck, IconAlert, IconCamera, IconChevronLeft, IconChevronRight } from '../components/Icons';
@@ -57,6 +57,11 @@ export default function Inventario() {
     cargarInventario,
     [filtroPymeId, filtroSedeId]
   );
+
+  useEffect(() => {
+    window.addEventListener(PRODUCTOS_CAMBIARON, run);
+    return () => window.removeEventListener(PRODUCTOS_CAMBIARON, run);
+  }, [run]);
 
   // Solo al crear: un producto existente conserva su sede.
   const sedeDestino = useSedeDestino(modalOpen && !editing ? form.pymeId : null, form.sedeId);

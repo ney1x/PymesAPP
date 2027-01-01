@@ -16,7 +16,7 @@ router.post(
   chatLimiter,
   asyncHandler(async (req, res) => {
     const requestStartedAt = Date.now();
-    const { mensaje } = req.body;
+    const { mensaje, pymeId } = req.body;
     if (!mensaje || typeof mensaje !== 'string') {
       throw new ApiError(400, 'Mensaje requerido');
     }
@@ -38,10 +38,18 @@ router.post(
       if (!respondido) controller.abort(new Error('Cliente desconectado'));
     });
 
-    const respuesta = await chatService.procesarMensaje(req.user, mensaje, controller.signal);
+    // Solo preselecciona el negocio; los permisos los comprueba el servicio.
+    const elegida = Number.isInteger(Number(pymeId)) && Number(pymeId) > 0 ? Number(pymeId) : undefined;
+    const resultado = await chatService.procesarMensaje(req.user, mensaje, controller.signal, { pymeId: elegida });
+    const { respuesta, opciones, productoCreado } = typeof resultado === 'string' ? { respuesta: resultado } : resultado;
     respondido = true;
     console.log(`[CHAT] response: ${Date.now() - requestStartedAt}ms`);
-    res.json({ ok: true, respuesta });
+    res.json({
+      ok: true,
+      respuesta,
+      ...(opciones?.length ? { opciones } : {}),
+      ...(productoCreado ? { productoCreado } : {}),
+    });
   })
 );
 

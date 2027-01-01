@@ -23,7 +23,7 @@ function esperarRitmoRespuesta(delay, signal) {
   });
 }
 
-export function useChat() {
+export function useChat({ pymeId } = {}) {
   const [mensajes, setMensajes] = useState([]);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState(null);
@@ -45,7 +45,7 @@ export function useChat() {
     const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     try {
-      const { respuesta } = await chatApi.enviar(texto, {
+      const { respuesta, opciones } = await chatApi.enviar(texto, pymeId, {
         signal: controller.signal,
       });
       const reducedMotion = typeof window !== 'undefined'
@@ -62,6 +62,7 @@ export function useChat() {
         id: Date.now() + 1,
         rol: 'assistant',
         contenido: respuesta,
+        opciones,
       };
       setMensajes((prev) => [...prev, mensajeAsistente]);
     } catch (err) {
@@ -77,7 +78,7 @@ export function useChat() {
     } finally {
       setCargando(false);
     }
-  }, []);
+  }, [pymeId]);
 
   const limpiar = useCallback(async () => {
     try {
@@ -96,5 +97,5 @@ export function useChat() {
     setCargando(false);
   }, []);
 
-  return { mensajes, cargando, error, enviar, limpiar, cancelar };
+  return { mensajes, cargando, error, setError, enviar, limpiar, cancelar };
 }
