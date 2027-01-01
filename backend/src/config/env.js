@@ -14,6 +14,9 @@ module.exports = {
   embeddingModel: process.env.EMBEDDING_MODEL || 'qwen3-embedding:0.6b',
   ragHabilitado: process.env.RAG_HABILITADO === 'true',
   ragUmbral: parseFloat(process.env.RAG_UMBRAL || '0.5'),
+  // Parecido desde el que la lección se muestra sin advertir que puede no ser la correcta.
+  ragSeguro: parseFloat(process.env.RAG_SEGURO || '0.65'),
+  ragRedaccion: process.env.RAG_REDACCION === 'modelo' ? 'modelo' : 'literal',
   gmailUser: process.env.GMAIL_USER,
   gmailAppPassword: process.env.GMAIL_APP_PASSWORD,
 };

@@ -15,6 +15,8 @@ const INICIO = [
   'que (?:significan?|quiere decir) ',
   'que (?:hago|hacemos|se hace|debo hacer|puedo hacer)\\b',
   'para que (?:sirven?|es|son) ',
+  // Sin condición ("qué pasa con mis ventas") pregunta por los datos.
+  'que pasa (?:.* )?(?:si|cuando) ',
   'explica(?:me)? ',
   'que diferencia ',
   'donde (?!.*\\b(?:mas|menos)\\b)',

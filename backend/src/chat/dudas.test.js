@@ -51,3 +51,10 @@ test('un seguimiento solo cuenta justo después de una duda', () => {
   assert.equal(detectar('¿Y cuánto stock tengo de arroz?', { trasDuda: true }), null);
   assert.equal(detectar('¿Y de gaseosa?', { trasDuda: true }), null);
 });
+
+test('"qué pasa si" es una duda; "qué pasa con mis ventas" sigue siendo un dato', () => {
+  for (const m of ['¿Qué pasa con mis ventas si borro un producto?', '¿Qué pasa si me equivoco en una venta?', '¿Qué pasa cuando se vence algo?']) {
+    assert.deepEqual(detectar(m), { tipo: 'duda', duda: m }, m);
+  }
+  for (const m of ['¿Qué pasa con mis ventas?', '¿Qué pasa con el arroz?', '¿Qué pasó con las ventas de ayer?']) assert.equal(detectar(m), null, m);
+});

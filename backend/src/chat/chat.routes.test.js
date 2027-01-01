@@ -59,3 +59,25 @@ test('20 mensajes por minuto por usuario; otro usuario no comparte contador', as
   // Borrar el historial no cuenta ni se bloquea.
   assert.equal((await pedir(903, null, '/historial', 'DELETE')).status, 200);
 });
+
+test('los botones y el producto creado llegan al cliente, y pymeId solo si es un número', async () => {
+  const original = chatService.procesarMensaje;
+  const recibidos = [];
+  chatService.procesarMensaje = async (user, mensaje, signal, contexto) => {
+    recibidos.push(contexto.pymeId);
+    return { respuesta: 'Listo', opciones: [{ texto: 'Crear' }], productoCreado: true };
+  };
+  try {
+    for (const pymeId of [3, '4', 'x', { gt: 0 }, -1]) {
+      const r = await fetch(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: `token=${signToken({ id: 950, rol: 'COMERCIANTE' })}` },
+        body: JSON.stringify({ mensaje: 'crear producto', pymeId }),
+      });
+      assert.deepEqual(await r.json(), { ok: true, respuesta: 'Listo', opciones: [{ texto: 'Crear' }], productoCreado: true });
+    }
+  } finally {
+    chatService.procesarMensaje = original;
+  }
+  assert.deepEqual(recibidos, [3, 4, undefined, undefined, undefined]);
+});

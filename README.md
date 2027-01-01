@@ -200,6 +200,10 @@ El backend expone un asistente de chat (`POST /api/chat`, `DELETE /api/chat/hist
 - Cada herramienta consulta datos **reales** en MySQL (vía Prisma) — nunca respuestas inventadas por el modelo.
 - Mantiene **contexto conversacional**: recuerda el último producto/consulta y resuelve preguntas de seguimiento ("¿y el menos?", "¿y cuánto queda?") sin perder el hilo. Los rankings pueden voltearse (más ↔ menos) dentro del mismo eje (ventas o rentabilidad) de forma determinista, sin volver a invocar al modelo cuando la continuación es inequívoca.
 
+### Crear productos
+
+Al escribir «crear producto», el asistente pide los datos uno por uno y muestra un resumen. El producto se crea solo al confirmar, con los mismos permisos que el formulario de Inventario. No usa el modelo de lenguaje.
+
 ### Herramientas disponibles
 
 | Herramienta | Qué responde |
@@ -332,7 +336,7 @@ Docker Compose lee un archivo `.env` en la **raíz** del proyecto (distinto del 
 | `FRONTEND_HOST_PORT` | No | `8080` | Puerto de la aplicación web |
 | `OLLAMA_URL` | No | `http://ollama:11434/v1` | Ollama que usa el backend |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | No | vacío | Envío de correos (ver [Backend](#backend)) |
-| `RAG_HABILITADO`, `RAG_UMBRAL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | No | ver [Backend](#backend) | Lecciones del asistente |
+| `RAG_HABILITADO`, `RAG_REDACCION`, `RAG_UMBRAL`, `RAG_SEGURO`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | No | ver [Backend](#backend) | Lecciones del asistente |
 
 `MYSQL_ROOT_PASSWORD` y `MYSQL_PASSWORD` van dentro de una URL de conexión: usa solo letras y números. Sin las tres variables obligatorias, cualquier comando `docker compose` (también `ps`, `logs` o `down`) se detiene con un mensaje.
 
@@ -352,14 +356,10 @@ Después levanta todo:
 docker compose up -d --build
 ```
 
-En un equipo **sin tarjeta NVIDIA** ese comando falla al arrancar Ollama. Usa estos dos: todo funciona menos lo que necesita el modelo de lenguaje.
+En un equipo o servidor **sin tarjeta NVIDIA** ese comando falla al arrancar Ollama. Usa este: el chat funciona sin modelo de lenguaje y Ollama solo descarga el modelo pequeño que busca lecciones (639 MB).
 
 ```powershell
-docker compose up -d --wait mysql
-```
-
-```powershell
-docker compose up -d --build --no-deps ml-service backend frontend
+docker compose -f docker-compose.yml -f docker-compose.sin-gpu.yml up -d --build
 ```
 
 Al iniciar: el contenedor `ollama` descarga los modelos `qwen3:8b` y `qwen3-embedding:0.6b` (una sola vez; se conservan en el volumen `ollama_data` entre reinicios), y el contenedor `backend` aplica el esquema de Prisma y siembra datos de ejemplo automáticamente (`npx prisma db push && npm run seed`) antes de arrancar. No se requieren pasos manuales adicionales.
@@ -504,13 +504,15 @@ Variables de entorno relevantes para el asistente conversacional (`backend/.env`
 
 | Variable | Default | Uso |
 |---|---|---|
-| `LLM_PROVIDER` | `ollama` | Único proveedor soportado actualmente |
+| `LLM_PROVIDER` | `ollama` | `ninguno` deja el chat sin modelo de lenguaje: responde lo que reconoce con reglas fijas |
 | `OLLAMA_URL` | `http://ollama:11434/v1` | Endpoint de Ollama (compatible OpenAI). Fuera de Docker usar `http://localhost:11434/v1` |
 | `OLLAMA_MODEL` | `qwen2.5:3b` | En Docker Compose se sobreescribe a `qwen3:8b` |
 | `EMBEDDING_PROVIDER` | `ollama` | `simulado` permite desarrollar las lecciones del asistente sin Ollama |
 | `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | Modelo que convierte lecciones y preguntas en vectores. Cambiarlo reindexa todo |
 | `RAG_HABILITADO` | `false` | `true` hace que el chat responda dudas de uso con las lecciones publicadas |
 | `RAG_UMBRAL` | `0.5` | Similitud mínima (0 a 1) para usar una lección. `npm run rag:evaluar -- <carpeta>` sugiere el valor |
+| `RAG_REDACCION` | `literal` | `literal` muestra la lección tal cual, sin modelo de lenguaje. `modelo` hace que la redacte el modelo del chat |
+| `RAG_SEGURO` | `0.65` | En modo `literal`, similitud desde la que la lección se muestra sin advertir que puede no ser la correcta |
 
 Para usar el MySQL de Docker, el `DATABASE_URL` de `backend/.env` debe apuntar a `localhost:3307` con el usuario `pymes`, la clave `MYSQL_PASSWORD` del `.env` de la raíz y la base `ai_inventory`. El usuario `pymes` no puede crear bases de datos: `npm run prisma:migrate` y las pruebas que crean bases temporales necesitan entrar como `root`, con `MYSQL_ROOT_PASSWORD`.
 

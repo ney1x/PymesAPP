@@ -1,0 +1,15 @@
+# Para un equipo o servidor sin tarjeta NVIDIA. Se usa encima del archivo principal:
+#   docker compose -f docker-compose.yml -f docker-compose.sin-gpu.yml up -d --build
+# El chat responde sin modelo de lenguaje; Ollama solo busca lecciones.
+services:
+  ollama:
+    deploy: !reset null
+    environment:
+      # Siempre en memoria: cargarlo tarda más de lo que espera quien pregunta.
+      OLLAMA_KEEP_ALIVE: "-1"
+    entrypoint: ["/bin/sh", "-c", "ollama serve & until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull qwen3-embedding:0.6b || echo 'No se pudo descargar el modelo de embeddings'; wait"]
+
+  backend:
+    environment:
+      LLM_PROVIDER: "ninguno"
+      RAG_REDACCION: "literal"

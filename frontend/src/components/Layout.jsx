@@ -260,7 +260,11 @@ export default function Layout() {
         </main>
       </div>
 
-      <ChatWidget />
+      <ChatWidget
+        puedeCrearProducto={pymeSeleccionada
+          ? puede(pymeActual?.miRoles, 'gestionarProductos')
+          : puedeEnAlguna(pymes.data?.pymes, 'gestionarProductos')}
+      />
     </div>
   );
 }

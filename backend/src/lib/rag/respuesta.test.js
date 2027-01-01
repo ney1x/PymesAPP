@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { crearRedactor } = require('./respuesta');
+const { crearLector, crearRedactor } = require('./respuesta');
 
 const FRAGMENTO = { texto: '## Anular\nPulsa **Merma o ajuste**. Tarda 7 días y cuesta $5.000.', puntaje: 0.9, lecciones: [{ id: 1, titulo: 'V' }] };
 function armar({ fragmentos = [FRAGMENTO], contesta = 'Pulsa **Merma o ajuste**.' } = {}) {
@@ -68,4 +68,35 @@ test('si el modelo falla o no dice nada entrega la lección; si falla la búsque
     assert.match(r.texto, /^Anular\nPulsa Merma/);
   }
   assert.deepEqual(await armar({ fragmentos: new Error('caído') }).redactor.responder({ duda: 'x' }), { estado: 'fallo' });
+});
+
+const frag = (titulo, puntaje) => ({ texto: `## ${titulo}\nTexto de **${titulo}**.`, puntaje, lecciones: [] });
+const leer = (fragmentos, opciones) => crearLector({ buscar: async () => fragmentos, seguro: 0.65 }).responder({ duda: 'x', ...opciones });
+
+test('sin modelo entrega la mejor lección tal cual y ofrece las demás por su título', async () => {
+  const r = await leer([frag('Vuelto', 0.8), frag('Caja', 0.7), frag('Vuelto', 0.6), frag('Granel', 0.55)]);
+  assert.equal(r.estado, 'respondida');
+  assert.equal(r.texto, 'Vuelto\nTexto de Vuelto.');
+  // Dos trozos de la misma sección son un solo botón, y el mostrado no se repite.
+  assert.deepEqual(r.relacionadas, [
+    { titulo: 'Caja', texto: 'Caja\nTexto de Caja.' }, { titulo: 'Granel', texto: 'Granel\nTexto de Granel.' },
+  ]);
+});
+
+test('sin modelo avisa si el parecido es bajo, y no responde a algo que ni parecía una duda', async () => {
+  assert.match((await leer([frag('Vuelto', 0.6)])).texto, /^Esto es lo más parecido[\s\S]*Texto de Vuelto/);
+  assert.deepEqual(await leer([frag('Vuelto', 0.6)], { exigente: true }), { estado: 'sin_leccion' });
+  assert.equal((await leer([frag('Vuelto', 0.65)], { exigente: true })).estado, 'respondida');
+  assert.deepEqual(await leer([]), { estado: 'sin_leccion' });
+});
+
+test('sin modelo usa el encabezado más cercano al texto y busca un seguimiento con la duda anterior', async () => {
+  const r = await leer([frag('A', 0.9), { texto: '# Ventas\n## Anular\nAsí.', puntaje: 0.8 }]);
+  assert.equal(r.relacionadas[0].titulo, 'Anular');
+  const buscado = [];
+  const lector = crearLector({ buscar: async (t) => { buscado.push(t); return []; }, seguro: 0.65 });
+  await lector.responder({ duda: '¿Y si no?', anterior: { duda: '¿Cómo anulo?' }, seguimiento: true });
+  assert.equal(buscado[0], '¿Cómo anulo?\n¿Y si no?');
+  const roto = crearLector({ buscar: async () => { throw new Error('caído'); }, seguro: 0.65 });
+  assert.deepEqual(await roto.responder({ duda: 'x' }), { estado: 'fallo' });
 });

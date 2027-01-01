@@ -36,12 +36,12 @@ function construirSugerencias(productos) {
   ];
 }
 
-export function ChatWidget() {
+export function ChatWidget({ puedeCrearProducto = false }) {
   const [abierto, setAbierto] = useState(false);
   const [input, setInput] = useState('');
   const [productos, setProductos] = useState(null);
   const { pymeSeleccionada } = usePymeFilter();
-  const { mensajes, cargando, error, enviar, limpiar, cancelar } = useChat();
+  const { mensajes, cargando, error, setError, enviar, limpiar, cancelar } = useChat({ pymeId: pymeSeleccionada });
   const mensajesEndRef = useRef(null);
   const inputRef = useRef(null);
   const panelRef = useRef(null);
@@ -49,7 +49,7 @@ export function ChatWidget() {
 
   useEffect(() => {
     mensajesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [mensajes]);
+  }, [mensajes, cargando]);
 
   // Se recargan al abrir el chat y cada vez que cambia la PYME seleccionada
   // (ej. filtro del Dashboard), asi las sugerencias siempre reflejan la PYME
@@ -61,7 +61,10 @@ export function ChatWidget() {
       .catch(() => setProductos([]));
   }, [abierto, pymeSeleccionada]);
 
-  const sugerencias = construirSugerencias(productos);
+  const sugerencias = [
+    ...(puedeCrearProducto ? ['Quiero crear un producto'] : []),
+    ...construirSugerencias(productos),
+  ];
 
   useEffect(() => {
     if (abierto) {
@@ -100,6 +103,16 @@ export function ChatWidget() {
     }
   }, [abierto]);
 
+  // El campo se desactiva al enviar y pierde el foco; para contestar varias
+  // preguntas seguidas hay que devolvérselo. En el teléfono no: abriría el
+  // teclado encima de los botones.
+  useEffect(() => {
+    if (abierto && !cargando && mensajes.length && window.matchMedia?.('(pointer: fine)').matches) {
+      inputRef.current?.focus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cargando]);
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (input.trim() && !cargando) {
@@ -112,6 +125,10 @@ export function ChatWidget() {
     setInput(texto);
     inputRef.current?.focus();
   };
+
+  // Los botones solo valen para la última respuesta: los anteriores ya se contestaron.
+  const ultimo = mensajes[mensajes.length - 1];
+  const opciones = !cargando && ultimo?.rol === 'assistant' ? ultimo.opciones : null;
 
   const toggleChat = () => {
     setAbierto(!abierto);
@@ -169,7 +186,7 @@ export function ChatWidget() {
               <MessageSquare className="w-10 h-10" />
             </div>
             <p className="chat-empty-text">
-              Pregúntame sobre tu inventario, stock, predicciones o reórdenes.
+              Pregúntame sobre tu inventario, stock, predicciones o reórdenes{puedeCrearProducto ? ', o pídeme crear un producto' : ''}.
             </p>
             <div className="chat-sugerencias">
               {sugerencias.map((s, i) => (
@@ -193,6 +210,21 @@ export function ChatWidget() {
             </div>
           </div>
         ))}
+
+        {opciones?.length > 0 && (
+          <div className="chat-opciones" role="group" aria-label="Respuestas rápidas">
+            {opciones.map(({ texto }) => (
+              <button
+                key={texto}
+                type="button"
+                className={`chat-opcion${texto === 'Crear' ? ' chat-opcion--principal' : ''}`}
+                onClick={() => enviar(texto)}
+              >
+                {texto}
+              </button>
+            ))}
+          </div>
+        )}
 
         {cargando && (
           <div className="chat-message assistant loading" aria-label="El asistente está escribiendo">

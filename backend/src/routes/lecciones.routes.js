@@ -5,10 +5,9 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const validate = require('../middlewares/validate.middleware');
 const { authenticate, authorize } = require('../middlewares/auth.middleware');
-const { createLLMProvider } = require('../lib/llm');
 const { obtenerEmbeddings } = require('../lib/rag/embeddings');
 const { crearBuscador } = require('../lib/rag/busqueda');
-const { crearRedactor } = require('../lib/rag/respuesta');
+const { crearRespondedor } = require('../lib/rag/respuesta');
 const leccionesService = require('../services/lecciones.service');
 const preguntasService = require('../services/preguntas.service');
 
@@ -45,8 +44,10 @@ router.post(
       console.error('[rag] Falló la prueba de una pregunta:', err.message);
       throw new ApiError(503, 'No se pudo consultar el modelo de embeddings. Revisa que Ollama esté en marcha.');
     }
-    const redactor = crearRedactor({ buscar: async () => fragmentos.filter((f) => f.supera), llm: createLLMProvider });
-    res.json({ ok: true, fragmentos, respuesta: await redactor.responder({ duda: pregunta }) });
+    const respondedor = crearRespondedor(async () => fragmentos.filter((f) => f.supera));
+    // Los temas relacionados ya se ven en `fragmentos`.
+    const { estado, texto } = await respondedor.responder({ duda: pregunta });
+    res.json({ ok: true, fragmentos, respuesta: texto === undefined ? { estado } : { estado, texto } });
   })
 );
 

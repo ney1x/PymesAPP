@@ -3740,6 +3740,38 @@ tbody tr.member-row-pendiente:hover { background: var(--warning-soft); }
 .message-content li { margin: 4px 0; }
 .message-content code { font-family: 'JetBrains Mono', 'Fira Code', monospace; font-size: 0.9em; background: var(--surface-alt); padding: 2px 6px; border-radius: 4px; }
 
+/* Solo para lectores de pantalla. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.chat-opciones { display: flex; flex-wrap: wrap; gap: 8px; align-self: flex-start; max-width: 100%; }
+
+.chat-opcion {
+  min-height: 40px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--navy-3);
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--navy);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition: background 0.15s;
+}
+
+.chat-opcion:hover { background: var(--surface-alt); }
+.chat-opcion:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+.chat-opcion--principal { background: var(--navy); border-color: var(--navy); color: #fff; }
+.chat-opcion--principal:hover { background: var(--navy-2); }
+
 .loading-bubble { min-width: 60px; display: flex; align-items: center; justify-content: center; }
 
 .typing-indicator {
