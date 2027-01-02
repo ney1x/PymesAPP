@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { esPreguntaDeAyuda, textoAyuda } = require('./ayudaRol');
+const { entenderConsulta } = require('./consultas');
 const { normalizarTexto, interpretarMensaje } = require('../services/chat.service').__testables;
 
 const de = (...roles) => textoAyuda([{ nombre: 'Tienda La Esquina', roles }]);
@@ -32,6 +33,7 @@ test('el VENDEDOR ve lo suyo y lo que su rol no incluye', () => {
   assert.doesNotMatch(puede, /gané|resumen|crear producto|Invitar/);
   assert.match(noPuede, /ganancias y gastos/);
   assert.match(noPuede, /crear productos/);
+  assert.match(noPuede, /predicciones/);
 });
 
 test('INVENTARIO crea productos y no consulta ventas; ANALISTA al reves', () => {
@@ -62,7 +64,8 @@ test('cada ejemplo que ofrece la ayuda se entiende', () => {
   const ejemplos = [...de('OWNER').matchAll(/«(.+?)»/g)].map((m) => m[1]);
   assert.ok(ejemplos.length >= 8);
   for (const ejemplo of ejemplos.filter((e) => e !== 'crear producto')) {
-    assert.notEqual(interpretarMensaje(ejemplo).intent, 'UNKNOWN', ejemplo);
+    const entendido = entenderConsulta(normalizarTexto(ejemplo)) || interpretarMensaje(ejemplo).intent !== 'UNKNOWN';
+    assert.ok(entendido, ejemplo);
   }
 });
 

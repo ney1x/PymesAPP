@@ -189,7 +189,7 @@ export function ChatWidget({ tiene = () => false }) {
               <MessageSquare className="w-10 h-10" />
             </div>
             <p className="chat-empty-text">
-              Pregúntame sobre tu inventario, stock, predicciones o reórdenes{puedeCrearProducto ? ', o pídeme crear un producto' : ''}.
+              Pregúntame sobre tu stock, tus precios o qué reponer{puedeCrearProducto ? ', o pídeme crear un producto' : ''}.
             </p>
             <div className="chat-sugerencias">
               {sugerencias.map((s, i) => (

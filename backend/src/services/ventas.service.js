@@ -99,6 +99,12 @@ const totalPeriodo = async (user, { desde, hasta }) => {
   };
 };
 
+// `periodo` ({ desde, hasta }, de detectarPeriodo) gana sobre los últimos `dias`.
+const rangoFechas = (dias, periodo) => {
+  if (periodo) return { gte: periodo.desde, lte: periodo.hasta };
+  return dias ? { gte: new Date(Date.now() - dias * 24 * 60 * 60 * 1000) } : null;
+};
+
 /**
  * Ranking de productos por unidades vendidas. Base compartida por masVendido
  * (orden DESC, "mas vendido") y menosVendido (orden ASC, "menos vendido") —
@@ -110,13 +116,13 @@ const totalPeriodo = async (user, { desde, hasta }) => {
  * menos vendio de los que vendieron algo", no incluye productos sin ventas —
  * esa seria una pregunta distinta (inventario sin movimiento).
  */
-const rankingVentas = async (user, { pymeId, sedeId, categoria, dias, orden = 'DESC' } = {}) => {
-  const desde = dias ? new Date(Date.now() - dias * 24 * 60 * 60 * 1000) : null;
+const rankingVentas = async (user, { pymeId, sedeId, categoria, dias, periodo, orden = 'DESC' } = {}) => {
+  const fecha = rangoFechas(dias, periodo);
 
   const ventas = await prisma.venta.findMany({
     where: {
       ...(await alcanceConCapacidad(user, 'verVentas', { pymeId, sedeId })),
-      ...(desde ? { fecha: { gte: desde } } : {}),
+      ...(fecha ? { fecha } : {}),
       ...(categoria ? { producto: { categoria } } : {}),
     },
     select: { productoId: true, cantidad: true, factorPresentacion: true, total: true, producto: { select: { id: true, nombre: true, categoria: true, granel: true, unidadVenta: true } } },
@@ -154,13 +160,13 @@ const menosVendido = (user, opts = {}) => rankingVentas(user, { ...opts, orden: 
  * bajo. Usa datos reales de la tabla venta, no la prediccion del motor de IA
  * (eso es otro dato, calculado por predicciones.service para otro proposito).
  */
-const rankingRentabilidad = async (user, { pymeId, sedeId, categoria, dias, orden = 'DESC' } = {}) => {
-  const desde = dias ? new Date(Date.now() - dias * 24 * 60 * 60 * 1000) : null;
+const rankingRentabilidad = async (user, { pymeId, sedeId, categoria, dias, periodo, orden = 'DESC' } = {}) => {
+  const fecha = rangoFechas(dias, periodo);
 
   const ventas = await prisma.venta.findMany({
     where: {
       ...(await alcanceConCapacidad(user, 'verReportesFinancieros', { pymeId, sedeId })),
-      ...(desde ? { fecha: { gte: desde } } : {}),
+      ...(fecha ? { fecha } : {}),
       ...(categoria ? { producto: { categoria } } : {}),
     },
     select: {

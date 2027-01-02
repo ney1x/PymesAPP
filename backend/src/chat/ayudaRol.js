@@ -9,6 +9,7 @@ const NOMBRE_ROL = { OWNER: 'Dueño', VENDEDOR: 'Vendedor', INVENTARIO: 'Inventa
 // [capacidad que lo permite (null: cualquier rol), qué es, ejemplo]
 const PREGUNTAS = [
   [null, 'Stock', '¿cuánto arroz tengo?'],
+  [null, 'Precios', '¿cuánto cuesta la leche?'],
   [null, 'Productos por acabarse', '¿qué productos están bajos?'],
   [null, 'Qué reponer', '¿qué debo comprar?'],
   ['verVentas', 'Ventas', '¿cuánto vendí hoy?'],
@@ -25,23 +26,25 @@ const ACCIONES = [
   ['gestionarMiembros', 'Invitar personas y asignarles un rol'],
 ];
 
-// Las predicciones no están: hoy el asistente se las responde a cualquier rol.
 const BLOQUEOS = [
   ['verVentas', 'ventas'],
   ['verReportesFinancieros', 'ganancias y gastos'],
   ['verDashboard', 'resumen del negocio'],
+  ['verPredicciones', 'predicciones'],
   ['gestionarProductos', 'crear productos'],
 ];
 
 const COLA = '(?:\\s+(?:yo|aqui|contigo|con (?:mi|este) (?:rol|cuenta|usuario)|en (?:la|esta) (?:app|aplicacion|pagina)))*';
 const AYUDA = new RegExp([
   `^(?:y )?que (?:cosas |mas )?puedo (?:hacer|ver|consultar|preguntar(?:te)?)${COLA}$`,
-  '\\bque (?:cosas )?(?:me )?(?:puedes|sabes) (?:hacer|decir|responder)\\b',
-  '\\b(?:como|en que) (?:me )?(?:puedes ayudar(?:me)?|ayudas)\\b',
-  '^(?:ayudame|opciones|menu|help|para que sirves)$',
+  '\\bque (?:cosas )?(?:me )?(?:puedes|sabes|dejas) (?:hacer|decir|responder|ver)\\b',
+  `\\bsoy (?:el |la |un |una )?\\w+ (?:y )?que puedo (?:hacer|ver)${COLA}$`,
+  '\\ba que tengo acceso\\b|^puedo (?:ver|consultar|entrar a) ',
+  '\\b(?:como|en que) (?:me )?(?:puedes ayudar(?:me)?|ayudas)\\b|\\bque (?:me )?puedes ayudar\\b|^(?:dime|muestrame) (?:lo )?que (?:sabes|puedes)(?: hacer)?$',
+  '^(?:ayudame(?: con .*)?|opciones|menu|help|para que (?:me )?sirves(?: tu)?|(?:quien|que) (?:eres|soy)|como te llamas|que funciones tienes)$',
   '\\b(?:ayuda|capacidades)\\b',
   '\\b(?:mi|que) rol\\b|\\b(?:mis|que) permisos\\b',
-  '\\bno (?:puedo|me deja) (?:ver|entrar|abrir|consultar)\\b',
+  '\\bno (?:puedo|me deja) (?:ver|entrar|abrir|consultar)\\b|\\bno me (?:sale|aparece|muestra) (?!nada)',
 ].join('|'));
 
 /** Recibe el texto ya normalizado (sin tildes, en minúsculas). */
