@@ -6,18 +6,19 @@ import { IconSend as Send, IconX as X, IconMessageSquare as MessageSquare, IconL
 
 // Fallback generico: solo se usa si todavia no hay productos cargados o la
 // PYME no tiene productos registrados aun (cuenta nueva).
-const SUGERENCIAS_GENERICAS = [
+const sugerenciasGenericas = (tiene) => [
   '¿Qué productos están bajos?',
   '¿Qué debo reordenar?',
-  'Dame un resumen del inventario',
-  '¿Cuál es mi producto más rentable?',
+  tiene('verDashboard') && 'Dame un resumen del inventario',
+  tiene('verReportesFinancieros') && '¿Cuál es mi producto más rentable?',
 ];
 
 // Arma las preguntas sugeridas con nombres reales de productos de la(s)
 // PYME(s) del usuario, en vez de ejemplos genericos ("arroz", "leche", "pan")
 // que podian no existir en su inventario real.
-function construirSugerencias(productos) {
-  if (!productos || productos.length === 0) return SUGERENCIAS_GENERICAS;
+// Solo lo que el rol puede consultar: no sugiere algo que va a responder "no tienes permiso".
+function construirSugerencias(productos, tiene) {
+  if (!productos || productos.length === 0) return sugerenciasGenericas(tiene);
 
   const ordenadosPorStock = [...productos].sort(
     (a, b) => (a.inventario?.stockActual ?? 0) - (b.inventario?.stockActual ?? 0)
@@ -29,14 +30,15 @@ function construirSugerencias(productos) {
   return [
     `¿Cuánto stock tengo de ${productoBajo.nombre}?`,
     '¿Qué productos están bajos?',
-    `¿Cuánto voy a vender de ${productoAlto.nombre} la próxima semana?`,
+    tiene('verPredicciones') && `¿Cuánto voy a vender de ${productoAlto.nombre} la próxima semana?`,
     '¿Qué debo reordenar?',
-    'Dame un resumen del inventario',
-    `¿Cuánto se vendió de ${productoMedio.nombre} en el último mes?`,
+    tiene('verDashboard') && 'Dame un resumen del inventario',
+    tiene('verVentas') && `¿Cuánto se vendió de ${productoMedio.nombre} en el último mes?`,
   ];
 }
 
-export function ChatWidget({ puedeCrearProducto = false }) {
+export function ChatWidget({ tiene = () => false }) {
+  const puedeCrearProducto = tiene('gestionarProductos');
   const [abierto, setAbierto] = useState(false);
   const [input, setInput] = useState('');
   const [productos, setProductos] = useState(null);
@@ -62,9 +64,10 @@ export function ChatWidget({ puedeCrearProducto = false }) {
   }, [abierto, pymeSeleccionada]);
 
   const sugerencias = [
-    ...(puedeCrearProducto ? ['Quiero crear un producto'] : []),
-    ...construirSugerencias(productos),
-  ];
+    '¿Qué puedo hacer?',
+    puedeCrearProducto && 'Quiero crear un producto',
+    ...construirSugerencias(productos, tiene),
+  ].filter(Boolean);
 
   useEffect(() => {
     if (abierto) {
@@ -186,7 +189,7 @@ export function ChatWidget({ puedeCrearProducto = false }) {
               <MessageSquare className="w-10 h-10" />
             </div>
             <p className="chat-empty-text">
-              Pregúntame sobre tu inventario, stock, predicciones o reórdenes{puedeCrearProducto ? ', o pídeme crear un producto' : ''}.
+              Pregúntame sobre tu stock, tus precios o qué reponer{puedeCrearProducto ? ', o pídeme crear un producto' : ''}.
             </p>
             <div className="chat-sugerencias">
               {sugerencias.map((s, i) => (

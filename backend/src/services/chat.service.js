@@ -9,12 +9,16 @@ const dashboardService = require('./dashboard.service');
 const ventasService = require('./ventas.service');
 const contabilidadService = require('./contabilidad.service');
 const preguntasService = require('./preguntas.service');
-const { pymeIdsConCapacidad, capacidadEnTodas } = require('./permisos');
+const { pymeIdsConCapacidad, capacidadEnTodas, rolesPorPyme } = require('./permisos');
 const { accesoCondiciones, cumpleAcceso } = require('./acceso.util');
 const { factorBase } = require('../lib/unidades.util');
 const { detectarPeriodo, quitarPeriodo } = require('../lib/periodoTexto.util');
 const { detectarDuda } = require('../chat/dudas');
 const { crearAltaProducto } = require('../chat/crearProducto');
+const { esPreguntaDeAyuda, textoAyuda } = require('../chat/ayudaRol');
+const {
+  entenderConsulta, temaDe, aclarar, limpiarNombre, categoriaEn, raiz, TEXTO_ACCION, TEXTO_SIN_DATO,
+} = require('../chat/consultas');
 const prisma = require('../lib/prisma');
 const pymesService = require('./pymes.service');
 const { ACTIVO } = require('../lib/productoActivo.util');
@@ -195,11 +199,14 @@ const TOOL_DEFINITIONS = [
   },
 ];
 
+// "El mes pasado" dentro de una frase: "el mes pasado".
+const enFrase = (etiqueta) => etiqueta.charAt(0).toLowerCase() + etiqueta.slice(1);
+
 const MENSAJE_ERROR = 'No pude obtener esa información en este momento. Inténtalo de nuevo.';
 const SIN_PERMISO = Object.freeze({
   success: false,
   sinPermiso: true,
-  mensaje: 'Tu rol no tiene permiso para ver esa información.',
+  mensaje: 'Tu rol no tiene permiso para ver esa información. Escribe «¿qué puedo hacer?» y te digo qué puedes consultar.',
 });
 
 // El asistente aplica la misma matriz de roles que las pantallas. Es true si el
@@ -263,6 +270,7 @@ async function tool_alertasStock({ user }) {
     success: true,
     data: inventarios.map((inv) => ({
       producto: inv.producto.nombre,
+      categoria: inv.producto.categoria ?? null,
       granel: !!inv.producto.granel,
       unidadVenta: inv.producto.unidadVenta ?? null,
       stockActual: inv.stockActual,
@@ -274,10 +282,15 @@ async function tool_alertasStock({ user }) {
 }
 
 async function tool_predecirDemanda({ user, producto, dias = 7 }) {
-  const inventarios = await inventarioService.list(user, {});
-  const match = buscarInventariosPorProducto(inventarios, producto)[0];
+  if (await sinPermiso(user, 'verPredicciones')) return SIN_PERMISO;
+
+  const condiciones = await accesoCondiciones(user, 'verPredicciones');
+  const encontrados = buscarInventariosPorProducto(await inventarioService.list(user, {}), producto);
+  const match = encontrados.find((inv) => cumpleAcceso(inv.producto, condiciones));
 
   if (!match) {
+    // Existe, pero en una PYME o sede donde el rol no puede ver predicciones.
+    if (encontrados.length > 0) return SIN_PERMISO;
     return { success: false, mensaje: `No encontré el producto "${producto}"` };
   }
 
@@ -361,8 +374,9 @@ async function tool_infoProducto({ user, producto }) {
       precioVenta: p.precioVenta,
       costo: p.costo,
       margen: p.precioVenta - p.costo,
-      categoria: p.categoria?.nombre,
-      proveedor: p.proveedor?.nombre,
+      categoria: p.categoria,
+      unidadesPorCaja: p.unidadesPorCaja ?? null,
+      precioCaja: p.precioCaja ?? null,
       stockActual: p.inventario?.stockActual ?? 0,
       stockMinimo: p.inventario?.stockMinimo ?? 0,
       stockMaximo: p.inventario?.stockMaximo ?? null,
@@ -407,86 +421,94 @@ async function tool_consultarVentasProducto({ user, producto, dias = 30, periodo
   };
 }
 
-async function tool_productoMasVendido({ user, categoria, dias }) {
+async function tool_productoMasVendido({ user, categoria, dias, periodo = null, cuantos = 0 }) {
   if (await sinPermiso(user, 'verVentas')) return SIN_PERMISO;
 
-  const ranking = await ventasService.masVendido(user, { categoria, dias });
+  const ranking = await ventasService.masVendido(user, { categoria, dias, periodo });
 
   if (ranking.length === 0) {
     const alcance = categoria ? ` en la categoria "${categoria}"` : '';
-    return { success: false, mensaje: `No hay ventas registradas${alcance} todavia.` };
+    return { success: false, mensaje: periodo ? `No hay ventas registradas${alcance} ${enFrase(periodo.etiqueta)}.` : `No hay ventas registradas${alcance} todavia.` };
   }
 
   return {
     success: true,
     data: {
       top: ranking[0],
-      ranking: ranking.slice(0, 5),
+      ranking: ranking.slice(0, Math.max(5, cuantos)),
       categoria: categoria || null,
       dias: dias || null,
+      periodoTexto: periodo?.etiqueta ?? null,
+      cuantos,
     },
   };
 }
 
-async function tool_productoMenosVendido({ user, categoria, dias }) {
+async function tool_productoMenosVendido({ user, categoria, dias, periodo = null, cuantos = 0 }) {
   if (await sinPermiso(user, 'verVentas')) return SIN_PERMISO;
 
-  const ranking = await ventasService.menosVendido(user, { categoria, dias });
+  const ranking = await ventasService.menosVendido(user, { categoria, dias, periodo });
 
   if (ranking.length === 0) {
     const alcance = categoria ? ` en la categoria "${categoria}"` : '';
-    return { success: false, mensaje: `No hay ventas registradas${alcance} todavia.` };
+    return { success: false, mensaje: periodo ? `No hay ventas registradas${alcance} ${enFrase(periodo.etiqueta)}.` : `No hay ventas registradas${alcance} todavia.` };
   }
 
   return {
     success: true,
     data: {
       bottom: ranking[0],
-      ranking: ranking.slice(0, 5),
+      ranking: ranking.slice(0, Math.max(5, cuantos)),
       categoria: categoria || null,
       dias: dias || null,
+      periodoTexto: periodo?.etiqueta ?? null,
+      cuantos,
     },
   };
 }
 
-async function tool_productoMasRentable({ user, categoria, dias }) {
+async function tool_productoMasRentable({ user, categoria, dias, periodo = null, cuantos = 0 }) {
   if (await sinPermiso(user, 'verReportesFinancieros')) return SIN_PERMISO;
 
-  const ranking = await ventasService.masRentable(user, { categoria, dias });
+  const ranking = await ventasService.masRentable(user, { categoria, dias, periodo });
 
   if (ranking.length === 0) {
     const alcance = categoria ? ` en la categoria "${categoria}"` : '';
-    return { success: false, mensaje: `No hay ventas registradas${alcance} todavia.` };
+    return { success: false, mensaje: periodo ? `No hay ventas registradas${alcance} ${enFrase(periodo.etiqueta)}.` : `No hay ventas registradas${alcance} todavia.` };
   }
 
   return {
     success: true,
     data: {
       top: ranking[0],
-      ranking: ranking.slice(0, 5),
+      ranking: ranking.slice(0, Math.max(5, cuantos)),
       categoria: categoria || null,
       dias: dias || null,
+      periodoTexto: periodo?.etiqueta ?? null,
+      cuantos,
     },
   };
 }
 
-async function tool_productoMenosRentable({ user, categoria, dias }) {
+async function tool_productoMenosRentable({ user, categoria, dias, periodo = null, cuantos = 0 }) {
   if (await sinPermiso(user, 'verReportesFinancieros')) return SIN_PERMISO;
 
-  const ranking = await ventasService.menosRentable(user, { categoria, dias });
+  const ranking = await ventasService.menosRentable(user, { categoria, dias, periodo });
 
   if (ranking.length === 0) {
     const alcance = categoria ? ` en la categoria "${categoria}"` : '';
-    return { success: false, mensaje: `No hay ventas registradas${alcance} todavia.` };
+    return { success: false, mensaje: periodo ? `No hay ventas registradas${alcance} ${enFrase(periodo.etiqueta)}.` : `No hay ventas registradas${alcance} todavia.` };
   }
 
   return {
     success: true,
     data: {
       bottom: ranking[0],
-      ranking: ranking.slice(0, 5),
+      ranking: ranking.slice(0, Math.max(5, cuantos)),
       categoria: categoria || null,
       dias: dias || null,
+      periodoTexto: periodo?.etiqueta ?? null,
+      cuantos,
     },
   };
 }
@@ -515,15 +537,20 @@ async function tool_resumenDashboard({ user }) {
   };
 }
 
-async function tool_resumenContabilidad({ user }) {
+async function tool_resumenContabilidad({ user, periodo = null }) {
   if (await sinPermiso(user, 'verReportesFinancieros')) return SIN_PERMISO;
 
-  const c = await contabilidadService.get(user, { rango: 'este-mes' });
+  const delMes = !periodo || periodo.etiqueta === 'Este mes';
+  const c = await contabilidadService.get(user, delMes
+    ? { rango: 'este-mes' }
+    : { desde: periodo.desde.toISOString(), hasta: periodo.hasta.toISOString() });
 
   return {
     success: true,
     data: {
-      periodo: c.periodo?.etiqueta || 'Este mes',
+      periodo: delMes ? c.periodo?.etiqueta || 'Este mes' : periodo.etiqueta,
+      comparadoCon: delMes ? 'el mes pasado' : 'el periodo anterior',
+      capitalInventario: c.inventario?.capitalInmovilizado ?? null,
       ingresos: c.resumen.ingresos,
       costoVentas: c.resumen.costoVentas,
       utilidadBruta: c.resumen.utilidadBruta,
@@ -598,7 +625,7 @@ function similitudTexto(a, b) {
  * direccion cuando aparecen junto al tema de ventas (esConsultaRankingVentas).
  */
 function direccionRanking(normalized) {
-  if (/\b(menos|peor|bottom)\b/.test(normalized)) return 'MIN';
+  if (/\b(menos|peor|peores|bottom|ventas bajas|vend\w+ poco|poco vendid[oa]s?)\b/.test(normalized)) return 'MIN';
   if (/\b(mas|mejor|top)\b/.test(normalized)) return 'MAX';
   return null;
 }
@@ -613,7 +640,7 @@ function direccionRanking(normalized) {
  */
 function esConsultaRankingVentas(normalized) {
   const tieneTemaVentas = /\b(vendido|vendidos|vendida|vendidas|vendi|vendio|vendieron|vende|vender|venden|ventas?)\b/.test(normalized);
-  return tieneTemaVentas && direccionRanking(normalized) !== null;
+  return (tieneTemaVentas && direccionRanking(normalized) !== null) || /^(?:dame |ver )?(?:el |los )?top (?:\d+ )?(?:de )?(?:mis )?productos\b/.test(normalized);
 }
 
 /**
@@ -628,17 +655,59 @@ function esConsultaRankingRentabilidad(normalized) {
   return tieneTemaRentabilidad && direccionRanking(normalized) !== null;
 }
 
+/** "¿Qué producto da pérdidas?": los de menor margen. */
+function esConsultaPerdidasPorProducto(normalized) {
+  return /\b(productos?|articulos?)\b.*\b(perdidas?|pierdo|perdiendo)\b/.test(normalized);
+}
+
+/**
+ * "¿Qué productos están bajos?": pide los que no llegan al mínimo
+ * (alertas_stock), no cuánto comprar (sugerir_reorden, que mira la demanda y
+ * también propone productos con stock de sobra).
+ *
+ * Vale si la frase solo habla de eso: una palabra de más ("precios", "azúcar",
+ * el nombre de un producto) significa que pregunta otra cosa.
+ */
+const STOCK_BAJO = /\b(?:baj(?:[oa]s?|it[oa]s?)|debajo|(?:al|en el) minimo|critic[oa]s?|agotad[oa]s?|agotando|acabando|faltan?|pocos|(?:poco|sin) stock|en (?:cero|rojo)|alertas? de stock)\b/;
+const PALABRAS_STOCK_BAJO = new Set(('q que cual cuales cuantos hay tengo tenemos tiene tienen queda quedan esta estan tan son es llegaron '
+  + 'lo los la las le me se nos mi mis algo algun alguno algunos de del en el al con por una un y muy ya ahora hoy favor tienda negocio lista '
+  + 'dame dime muestrame hazme ver producto productos articulo articulos stock inventario existencias '
+  + 'mercancia cosa cosas poco pocos sin cero rojo minimo alerta alertas').split(' '));
+
+function esConsultaStockBajo(normalized) {
+  if (!STOCK_BAJO.test(normalized)) return false;
+  if (/\b(reponer|reposicion|reordenar|comprar|pedir)\b/.test(normalized)) return false;
+  if (normalized.split(/[^a-z0-9ñ]+/).every((p) => !p || STOCK_BAJO.test(p) || PALABRAS_STOCK_BAJO.has(p))) return true;
+  // "qué productos de aseo están bajos"
+  return /\b(productos|articulos)\b.*\bestan (?:muy )?(?:bajos|criticos|agotados)$/.test(normalized.replace(/[^a-z0-9ñ]+$/, ''));
+}
+
+// "Agotado" es cero, no "bajo": se responde eso y, si no hay, los que van quedando.
+function formatearStockBajo(resultado, mensaje) {
+  const normalized = normalizarTexto(mensaje);
+  const categoria = categoriaEn(normalized, [...new Set((resultado.data || []).map((item) => item.categoria).filter(Boolean))]);
+  const result = categoria ? { ...resultado, data: resultado.data.filter((item) => item.categoria === categoria) } : resultado;
+  const todos = formatearResultadoTool('alertas_stock', result);
+  if (!/\b(?:agotad[oa]s?|sin stock|en cero)\b/.test(normalized)) return todos;
+  const agotados = result.data.filter((item) => item.stockActual <= 0);
+  if (agotados.length > 0) return formatearResultadoTool('alertas_stock', { ...result, data: agotados });
+  return result.data.length > 0 ? `No hay productos agotados. Estos están por debajo del mínimo:\n${todos}` : 'No hay productos agotados.';
+}
+
 function detectarIntencion(mensaje) {
   const normalized = normalizarTexto(mensaje).trim();
 
-  if (/^(hola|buenas|buenos dias|buenas tardes|buenas noches)([!, .].*)?$/.test(normalized)) return 'greeting';
+  if (/^(hola+|buenas|buenos dias|buenas tardes|buenas noches)([!, .].*)?$/.test(normalized)) return 'greeting';
   if (/^(gracias|muchas gracias|te agradezco)([!, .].*)?$/.test(normalized)) return 'conversational';
-  if (/\b(ayuda|que puedes hacer|como puedes ayudar|capacidades)\b/.test(normalized)) return 'help';
+  if (esPreguntaDeAyuda(normalized)) return 'help';
   if (detectarResumenContabilidad(mensaje)) return 'contabilidad_summary';
   if (detectarResumenDashboard(mensaje)) return 'dashboard_summary';
+  if (/\bque (?:producto )?(?:me )?conviene vender\b/.test(normalized)) return 'top_profit_product';
   if (esConsultaRankingVentas(normalized)) return direccionRanking(normalized) === 'MIN' ? 'bottom_product' : 'top_product';
   if (esConsultaRankingRentabilidad(normalized)) return direccionRanking(normalized) === 'MIN' ? 'bottom_profit_product' : 'top_profit_product';
-  if (/\b(productos?|articulos?)\b.*\b(reposicion|reponer|reordenar|bajo|minimo|criticos?)\b|\b(alertas?|reponer|reordenar|reposicion)\b|\bque\s+(?:deberia|debo|conviene)\s+(?:comprar|pedir)\b|\bque\s+productos?\s+(?:necesito|debo|deberia|conviene)\s+(?:comprar|pedir)\b|\b(?:lista|sugerencia)\s+de\s+(?:compras?|pedido)\b/.test(normalized)) return 'reorder_alerts';
+  if (esConsultaPerdidasPorProducto(normalized)) return 'bottom_profit_product';
+  if (esConsultaStockBajo(normalized)) return 'low_stock';
+  if (/\b(productos?|articulos?)\b.*\b(reposicion|reponer|reordenar)\b|\b(alertas?|reponer|reordenar|reposicion)\b|\bque\s+(?:deberia|debo|conviene)\s+(?:comprar|pedir)\b|\bque\s+productos?\s+(?:necesito|debo|deberia|conviene)\s+(?:comprar|pedir)\b|\b(?:lista|sugerencia)\s+de\s+(?:compras?|pedido)\b/.test(normalized)) return 'reorder_alerts';
   if (esDecisionCompra(mensaje)) return 'purchase_decision';
   if (detectarConsultaVentasHistoricas(mensaje) || /\b(como estan|resumen de)\b.*\bventas?\b/.test(normalized) || /\b(cuanto|cuanta|cuantos|cuantas)\b.*\b(vendi|vendio|ventas?)\b/.test(normalized)) return 'sales_summary';
   if (detectarConsultaPrediccion(mensaje)) return 'prediction_query';
@@ -654,6 +723,7 @@ function parseMessage(mensaje) {
     prediction_query: 'predecir_demanda',
     purchase_decision: 'decidir_compra',
     reorder_alerts: 'consultar_reorden',
+    low_stock: 'consultar_alertas',
     dashboard_summary: 'resumen_inventario',
     conversational: 'thanks',
   };
@@ -666,7 +736,7 @@ function parseMessage(mensaje) {
 
 function validateParsedIntent(parsed) {
   if (!parsed || typeof parsed !== 'object') return null;
-  const validIntents = new Set(['greeting', 'thanks', 'help', 'consultar_stock', 'consultar_ventas', 'predecir_demanda', 'decidir_compra', 'consultar_reorden', 'resumen_inventario', 'product_lookup', 'unknown']);
+  const validIntents = new Set(['greeting', 'thanks', 'help', 'consultar_stock', 'consultar_ventas', 'predecir_demanda', 'decidir_compra', 'consultar_reorden', 'consultar_alertas', 'resumen_inventario', 'product_lookup', 'unknown']);
   if (!validIntents.has(parsed.intent)) return null;
   if (parsed.productQuery != null) {
     const product = normalizarTexto(parsed.productQuery);
@@ -706,7 +776,8 @@ function detectarDiasPeriodo(mensaje) {
 
 function detectarResumenDashboard(mensaje) {
   const normalized = normalizarTexto(mensaje);
-  return /\b(resumen|dashboard|panorama general)\b/.test(normalized) || /\bcomo va todo\b/.test(normalized);
+  return /\b(resumen|dashboard|panorama general)\b/.test(normalized) || /\bcomo va todo\b/.test(normalized)
+    || /^[¿\s]*como (?:vamos|(?:va|van|esta|anda) (?:el |la |mi )?(?:negocio|tienda))[?!.\s]*$/.test(normalized);
 }
 
 // Contabilidad = utilidad NETA (resta gastos operativos), gastos por
@@ -760,7 +831,7 @@ function formatearResumenContabilidad(result) {
     `Ingresos $${d.ingresos} − costo de ventas $${d.costoVentas} − gastos $${d.gastos}.`,
   ];
   if (d.variacionUtilidadNetaPct !== null && d.variacionUtilidadNetaPct !== undefined) {
-    lines.push(`Contra el mes pasado, la utilidad neta va ${signo(d.variacionUtilidadNetaPct)}%.`);
+    lines.push(`Contra ${d.comparadoCon || 'el mes pasado'}, la utilidad neta va ${signo(d.variacionUtilidadNetaPct)}%.`);
   }
   if (Array.isArray(d.gastosPorCategoria) && d.gastosPorCategoria.length > 0) {
     const top = d.gastosPorCategoria.slice(0, 4).map((g) => `${g.categoria.toLowerCase()} $${g.total}`).join(', ');
@@ -866,6 +937,19 @@ function despojarMuletillaInicial(mensaje) {
 }
 
 /**
+ * "hola, ¿cuánta leche hay?" -> "¿cuánta leche hay?": sin esto se respondía solo
+ * el saludo. "hola, ¿cómo estás?" o "buenos días amigo" siguen siendo saludos.
+ */
+function despojarSaludo(mensaje) {
+  const resto = mensaje.match(/^[\s¡!]*(?:hola+|buenas(?:\s+(?:tardes|noches))?|buenos\s+d[ií]as)[\s,.;:!]+(.+)$/i)?.[1];
+  if (!resto) return mensaje;
+  const normalized = normalizarTexto(resto).replace(/^[¿¡\s]+/, '');
+  const esPregunta = !['unknown', 'greeting', 'conversational'].includes(detectarIntencion(aclarar(resto)))
+    || (normalized.split(/\s+/).length > 2 && !/^(?:como (?:estas?|vas?|te va|andas)|que (?:tal|mas))\b/.test(normalized));
+  return esPregunta ? resto : mensaje;
+}
+
+/**
  * Resuelve una respuesta si/no cuando hay un CONFIRM_CONTINUE pendiente
  * (se guarda en el mismo pendingIntents que ya existia para AMBIGUOUS_INTENT
  * y purchase_decision — no es un sistema paralelo). Se dispara SOLO cuando
@@ -898,7 +982,8 @@ const STOPWORDS_PRODUCTO = new Set([
   'debo', 'conviene', 'necesito', 'comprar', 'reponer', 'reordenar', 'productos',
   'producto', 'necesitan', 'necesito', 'como', 'estan', 'mis', 'nuevo', 'nueva',
   'repetir', 'otra', 'otro', 'vez', 'ver', 'dame', 'muestrame', 'hice', 'hicimos',
-  'hubo', 'tuve', 'tuvo', 'fueron',
+  'hubo', 'tuve', 'tuvo', 'fueron', 'se', 'va', 'van', 'llevo',
+  'fue', 'ascienden', 'suma', 'sumaron', 'total', 'en', 'a', 'al',
 ]);
 
 const INVALID_PRODUCT_QUERIES = new Set([
@@ -930,6 +1015,7 @@ const TOOL_BY_INTENT = {
   STOCK: 'consultar_stock',
   SALES: 'consultar_ventas_producto',
   REORDER: 'sugerir_reorden',
+  LOW_STOCK: 'alertas_stock',
   PREDICTION: 'predecir_demanda',
   SUMMARY: 'resumen_dashboard',
   CONTABILIDAD: 'resumen_contabilidad',
@@ -983,17 +1069,18 @@ function productoDesdeResultado(toolName, result) {
 
 function limpiarProducto(producto) {
   // "hoy", "este mes" o "en total" acompañan la pregunta, no son el producto.
-  const normalized = quitarPeriodo(normalizarTexto(producto || '').replace(/[?.!,;:]+$/g, ''))
+  const sinPeriodo = quitarPeriodo(normalizarTexto(producto || '').replace(/[?.!,;:]+$/g, ''))
     .replace(/\b(?:en total|totales)\b/g, ' ')
     .trim()
     .replace(/^(?:de|del|para|el|la|los|las|y)\s+/, '')
     .trim();
+  const normalized = limpiarNombre(sinPeriodo);
   if (!normalized || normalized.length > 80) return null;
   if (INVALID_PRODUCT_QUERIES.has(normalized)) return null;
   if (PALABRAS_CONVERSACIONALES.has(normalized)) return null;
   const tokens = normalized.split(/\s+/).filter(Boolean);
   if (tokens.length > 0 && tokens.every((token) => STOPWORDS_PRODUCTO.has(token))) return null;
-  if (/^(mas|menos|algo|productos?|articulos?|reorden|reordenamiento|comprar|stock|ventas?)$/.test(normalized)) return null;
+  if (/^(mas|menos|algo|es[aeo]s?|est[ae]s?|(?:es[ae]|este) (?:producto|articulo)|productos?|articulos?|reorden|reordenamiento|comprar|stock|ventas?)$/.test(normalized)) return null;
   return normalized;
 }
 
@@ -1011,6 +1098,7 @@ function detectarIntencionActual(mensaje) {
     sales_summary: 'SALES',
     purchase_decision: 'REORDER',
     reorder_alerts: 'REORDER',
+    low_stock: 'LOW_STOCK',
     dashboard_summary: 'SUMMARY',
     contabilidad_summary: 'CONTABILIDAD',
     prediction_query: 'PREDICTION',
@@ -1086,7 +1174,7 @@ function interpretarMensaje(mensajeOriginal, context = {}) {
   // de clasificar. Sin esto, "ok " como prefijo rompe detectarContinuacion()
   // (exige que el mensaje empiece con "y"/"de"/...) y el mensaje cae a
   // UNKNOWN en vez de heredar/voltear el intent de ranking.
-  const mensaje = despojarMuletillaInicial(mensajeOriginal);
+  const mensaje = aclarar(despojarMuletillaInicial(aclarar(despojarSaludo(mensajeOriginal))));
   const intentStartedAt = Date.now();
   const current = detectarIntencionActual(mensaje);
   const intentMs = Date.now() - intentStartedAt;
@@ -1272,6 +1360,8 @@ function buscarProductosPorNombre(productos, producto) {
 function ordenarCoincidencias(items, query, getName) {
   const normalizedQuery = normalizarTexto(query).trim();
   if (!normalizedQuery) return [];
+  const palabras = normalizedQuery.split(/[^a-z0-9ñ]+/).filter(Boolean).map(raiz);
+  const pegada = raiz(normalizedQuery.replace(/[^a-z0-9ñ]+/g, ''));
 
   return items
     .map((item) => {
@@ -1282,6 +1372,9 @@ function ordenarCoincidencias(items, query, getName) {
       if (name === normalizedQuery) score = 4;
       else if (tokens.includes(normalizedQuery)) score = 3;
       else if (normalizedQuery.length >= 4 && name.includes(normalizedQuery)) score = 2;
+      // "coca cola", "cocacola" -> "Gaseosa Coca-Cola 1.5 L"; "huevos aa" -> "Huevo AA".
+      else if (palabras.length > 1 && palabras.every((p) => tokens.some((t) => raiz(t) === p))) score = 2;
+      else if (pegada.length >= 6 && tokens.join('').includes(pegada)) score = 2;
       else if (normalizedQuery.length >= 4) {
         const tokenSimilarity = Math.max(...tokens.map((token) => similitudTexto(normalizedQuery, token)), 0);
         if (tokenSimilarity >= 0.78) score = 1;
@@ -1351,6 +1444,18 @@ function detectarConsultaPrediccion(mensaje) {
   return { producto, dias };
 }
 
+// "Los 5 más vendidos": la lista pedida en vez del primero y los que le siguen.
+function listaRanking(toolName, { ranking, categoria, dias, periodoTexto, cuantos }) {
+  const titulo = {
+    producto_mas_vendido: 'Más vendidos', producto_menos_vendido: 'Menos vendidos',
+    producto_mas_rentable: 'Más rentables', producto_menos_rentable: 'Menos rentables',
+  }[toolName];
+  const periodo = periodoTexto ? ` ${enFrase(periodoTexto)}` : (dias ? ` en los últimos ${dias} días` : '');
+  const lineas = ranking.slice(0, cuantos)
+    .map((item, i) => `${i + 1}. ${item.nombre}: ${item.margen === undefined ? unidadesRankingTexto(item) : `margen de $${item.margen}`}`);
+  return `${titulo}${categoria ? ` en ${categoria}` : ''}${periodo}:\n${lineas.join('\n')}`;
+}
+
 function formatearVentasPeriodo(total, periodo) {
   if (total.numeroVentas === 0) return `${periodo.etiqueta} no hay ventas registradas.`;
   return `${periodo.etiqueta} vendiste $${total.ingresos} en ${total.numeroVentas} ${total.numeroVentas === 1 ? 'venta' : 'ventas'}.`;
@@ -1416,9 +1521,10 @@ function formatearResultadoTool(toolName, result, params = {}) {
   }
 
   if (toolName === 'producto_mas_vendido') {
-    const { top, ranking, categoria, dias } = result.data;
+    const { top, ranking, categoria, dias, periodoTexto, cuantos } = result.data;
+    if (cuantos > 1) return listaRanking(toolName, result.data);
     const alcance = categoria ? ` en la categoria "${categoria}"` : '';
-    const periodo = dias ? ` en los ultimos ${dias} dias` : '';
+    const periodo = periodoTexto ? ` ${enFrase(periodoTexto)}` : (dias ? ` en los ultimos ${dias} dias` : '');
     const resto = ranking.slice(1, 3)
       .map((item) => `${item.nombre} (${unidadesRankingTexto(item)})`)
       .join(', ');
@@ -1427,9 +1533,10 @@ function formatearResultadoTool(toolName, result, params = {}) {
   }
 
   if (toolName === 'producto_menos_vendido') {
-    const { bottom, ranking, categoria, dias } = result.data;
+    const { bottom, ranking, categoria, dias, periodoTexto, cuantos } = result.data;
+    if (cuantos > 1) return listaRanking(toolName, result.data);
     const alcance = categoria ? ` en la categoria "${categoria}"` : '';
-    const periodo = dias ? ` en los ultimos ${dias} dias` : '';
+    const periodo = periodoTexto ? ` ${enFrase(periodoTexto)}` : (dias ? ` en los ultimos ${dias} dias` : '');
     const resto = ranking.slice(1, 3)
       .map((item) => `${item.nombre} (${unidadesRankingTexto(item)})`)
       .join(', ');
@@ -1438,9 +1545,10 @@ function formatearResultadoTool(toolName, result, params = {}) {
   }
 
   if (toolName === 'producto_mas_rentable') {
-    const { top, ranking, categoria, dias } = result.data;
+    const { top, ranking, categoria, dias, periodoTexto, cuantos } = result.data;
+    if (cuantos > 1) return listaRanking(toolName, result.data);
     const alcance = categoria ? ` en la categoria "${categoria}"` : '';
-    const periodo = dias ? ` en los ultimos ${dias} dias` : '';
+    const periodo = periodoTexto ? ` ${enFrase(periodoTexto)}` : (dias ? ` en los ultimos ${dias} dias` : '');
     const resto = ranking.slice(1, 3)
       .map((item) => `${item.nombre} ($${item.margen})`)
       .join(', ');
@@ -1449,9 +1557,10 @@ function formatearResultadoTool(toolName, result, params = {}) {
   }
 
   if (toolName === 'producto_menos_rentable') {
-    const { bottom, ranking, categoria, dias } = result.data;
+    const { bottom, ranking, categoria, dias, periodoTexto, cuantos } = result.data;
+    if (cuantos > 1) return listaRanking(toolName, result.data);
     const alcance = categoria ? ` en la categoria "${categoria}"` : '';
-    const periodo = dias ? ` en los ultimos ${dias} dias` : '';
+    const periodo = periodoTexto ? ` ${enFrase(periodoTexto)}` : (dias ? ` en los ultimos ${dias} dias` : '');
     const resto = ranking.slice(1, 3)
       .map((item) => `${item.nombre} ($${item.margen})`)
       .join(', ');
@@ -1493,7 +1602,7 @@ function formatearResultadoTool(toolName, result, params = {}) {
     if (items.length === 0) return result.mensaje || 'No pude obtener la información de ese producto.';
     return items
       .slice(0, 5)
-      .map((p) => `${p.nombre} (${p.codigo}): precio $${p.precioVenta}${p.costo === undefined ? '' : `, costo $${p.costo}, margen $${p.margen}`}. Stock: ${p.granel ? cantidadTexto(p.stockActual, p) : p.stockActual} (mínimo ${p.granel ? cantidadTexto(p.stockMinimo, p) : p.stockMinimo}).${p.categoria ? ` Categoría: ${p.categoria}.` : ''}${p.proveedor ? ` Proveedor: ${p.proveedor}.` : ''}`)
+      .map((p) => `${p.nombre} (${p.codigo}): precio $${p.precioVenta}${p.granel && p.unidadVenta ? ` por ${p.unidadVenta}` : ''}${p.unidadesPorCaja && p.precioCaja ? ` (caja de ${p.unidadesPorCaja}: $${p.precioCaja})` : ''}${p.costo === undefined ? '' : `, costo $${p.costo}, margen $${p.margen}`}. Stock: ${p.granel ? cantidadTexto(p.stockActual, p) : p.stockActual} (mínimo ${p.granel ? cantidadTexto(p.stockMinimo, p) : p.stockMinimo}).${p.categoria ? ` Categoría: ${p.categoria}.` : ''}`)
       .join('\n');
   }
 
@@ -1531,7 +1640,11 @@ const nombreComoDato = (nombre) => String(nombre)
   .slice(0, MAX_TEXTO);
 
 const INTENCIONES_SIN_DATOS = new Set(['unknown', 'greeting', 'help', 'conversational']);
-const esConsultaDeDatos = (mensaje) => !INTENCIONES_SIN_DATOS.has(detectarIntencion(mensaje));
+const esConsultaDeDatos = (mensaje) => {
+  if (!INTENCIONES_SIN_DATOS.has(detectarIntencion(mensaje))) return true;
+  const consulta = entenderConsulta(normalizarTexto(mensaje));
+  return Boolean(consulta) && !['accion', 'sin_dato'].includes(consulta.tipo);
+};
 const MENSAJE_SIN_LECCION = 'Todavía no sé responder eso. Puedo explicarte cómo usar la app y consultar tu stock, ventas, predicciones, alertas y qué reordenar.';
 
 const altaProducto = crearAltaProducto({
@@ -1550,7 +1663,10 @@ const altaProducto = crearAltaProducto({
   crear: (user, datos) => productosService.create(user, datos),
 });
 
+// Palabras frecuentes que también aparecen en nombres de productos ("Jabón Rey barra").
+const NO_NOMBRAN = new Set(['barra', 'barras', 'caja', 'cajas', 'lata', 'latas', 'granel', 'libra', 'libras', 'kilo', 'kilos', 'litro', 'litros', 'unidad']);
 const NO_ES_ESO = 'No es lo que busco';
+const NO_ENTENDIDO = 'No logré identificar qué necesitas. Prueba con algo como «¿cuánta leche hay?» o «¿cuánto vendí hoy?», o escribe «¿qué puedo hacer?» para ver todo lo que respondo.';
 
 class ChatService {
   constructor() {
@@ -1896,6 +2012,16 @@ class ChatService {
       return respuesta;
     }
 
+    // Antes que las lecciones: lo que puede hacer depende de su rol, no de un texto fijo.
+    const inicial = interpretarMensaje(mensaje);
+    if (inicial.intent === 'HELP') {
+      const respuesta = inicial.detected === 'conversational'
+        ? '¡Con gusto! ¿Necesitas algo más?'
+        : textoAyuda(await rolesPorPyme(user));
+      this._saveDirectExchange(user.id, mensaje, respuesta);
+      return respuesta;
+    }
+
     const anterior = this.ultimaDuda.get(user.id);
     this.ultimaDuda.delete(user.id);
     const duda = this._lecciones()
@@ -1940,10 +2066,35 @@ class ChatService {
       return respuesta;
     }
 
-    if (interpretation.intent === 'HELP') {
-      const respuesta = 'Puedo consultar stock, ventas, predicciones, alertas, reordenes y resúmenes de tu inventario. También puedo crear un producto: escribe «crear producto».';
+    const normalized = normalizarTexto(aclarar(despojarSaludo(mensaje))).trim();
+    if (/^(?:oye|oiga|hey|ey|epa|que mas|todo bien|que tal|como (?:estas|vas|andas)|(?:estas|sigues) ahi|otra pregunta|una pregunta|tengo una (?:pregunta|duda))[?!.\s]*$/.test(normalized)) {
+      const respuesta = 'Aquí estoy. ¿Qué necesitas?';
       this._saveDirectExchange(user.id, mensaje, respuesta);
       return respuesta;
+    }
+
+    if (/^(?:chao|chau|adios|hasta (?:luego|manana|pronto)|nos vemos|bye|eso es todo|nada mas)\b/.test(normalized)) {
+      const respuesta = '¡Hasta luego!';
+      this._saveDirectExchange(user.id, mensaje, respuesta);
+      return respuesta;
+    }
+
+    if (/^(?:muchas |mil )?gracias\b/.test(normalized) && interpretation.intent === 'UNKNOWN' && !entenderConsulta(despojarMuletillaInicial(normalized))) {
+      const respuesta = '¡Con gusto! ¿Necesitas algo más?';
+      this._saveDirectExchange(user.id, mensaje, respuesta);
+      return respuesta;
+    }
+
+    const consulta = this._mismaConsulta(user, normalized) ?? entenderConsulta(despojarMuletillaInicial(normalized));
+    const varios = await this._variosProductos(user, mensaje, normalized);
+    if (varios) return varios;
+    // Con las lecciones encendidas, "me pagaron por Nequi" lo explican ellas; el texto
+    // fijo queda de respaldo.
+    const conLeccion = consulta?.tipo === 'accion' && interpretation.intent === 'UNKNOWN' && Boolean(this._lecciones());
+    if (consulta && !consulta.dudosa && !conLeccion) return this._responderConsulta(user, mensaje, consulta, normalized);
+    // "suficiente cerveza" -> "cerveza": el producto del catálogo que nombra la frase.
+    if (interpretation.productExtraction) {
+      interpretation.productName = await this._afinarProducto(user, interpretation.productName, normalized);
     }
 
     const ambiguedad = detectarAmbiguedadIntencion(interpretation, previousContext);
@@ -1971,11 +2122,13 @@ class ChatService {
       const esBottom = interpretation.intent === 'BOTTOM_PRODUCT';
       const toolName = esBottom ? 'producto_menos_vendido' : 'producto_mas_vendido';
       const toolStartedAt = Date.now();
-      const result = esBottom ? await tool_productoMenosVendido({ user }) : await tool_productoMasVendido({ user });
+      const alcance = await this._alcanceRanking(user, normalized, interpretation.continuation);
+      const result = esBottom ? await tool_productoMenosVendido({ user, ...alcance }) : await tool_productoMasVendido({ user, ...alcance });
       console.log(`[CHAT][RANKING] ollama_ms=0 tool=${Date.now() - toolStartedAt}ms (${toolName})`);
       const respuesta = formatearResultadoTool(toolName, result, {});
       if (result.success) {
         this._rememberProduct(user.id, esBottom ? result.data.bottom : result.data.top, interpretation.intent, toolName);
+        Object.assign(this.productContext.get(user.id) ?? {}, { alcance });
       }
       this._saveDirectExchange(user.id, mensaje, respuesta);
       console.log(`[CHAT] total=${Date.now() - requestStartedAt}ms (via RANKING, ollama_ms=0)`);
@@ -1990,15 +2143,23 @@ class ChatService {
       const esBottom = interpretation.intent === 'BOTTOM_PROFIT_PRODUCT';
       const toolName = esBottom ? 'producto_menos_rentable' : 'producto_mas_rentable';
       const toolStartedAt = Date.now();
-      const result = esBottom ? await tool_productoMenosRentable({ user }) : await tool_productoMasRentable({ user });
+      const alcance = await this._alcanceRanking(user, normalized, interpretation.continuation);
+      const result = esBottom ? await tool_productoMenosRentable({ user, ...alcance }) : await tool_productoMasRentable({ user, ...alcance });
       console.log(`[CHAT][RANKING] ollama_ms=0 tool=${Date.now() - toolStartedAt}ms (${toolName})`);
       const respuesta = formatearResultadoTool(toolName, result, {});
       if (result.success) {
         this._rememberProduct(user.id, esBottom ? result.data.bottom : result.data.top, interpretation.intent, toolName);
+        Object.assign(this.productContext.get(user.id) ?? {}, { alcance });
       }
       this._saveDirectExchange(user.id, mensaje, respuesta);
       console.log(`[CHAT] total=${Date.now() - requestStartedAt}ms (via RANKING, ollama_ms=0)`);
       return respuesta;
+    }
+
+    const deCategoria = await this._stockDeCategoria(user, normalized, interpretation);
+    if (deCategoria) {
+      this._saveDirectExchange(user.id, mensaje, deCategoria);
+      return deCategoria;
     }
 
     // El resolver de Ollama solo tiene sentido cuando la intencion todavia
@@ -2020,6 +2181,17 @@ class ChatService {
       return resueltoConLLM;
     }
 
+    if (consulta && !conLeccion) return this._responderConsulta(user, mensaje, consulta, normalized);
+    const porNombre = interpretation.intent === 'PRODUCT_INFO'
+      ? interpretation.productName
+      : (interpretation.intent === 'UNKNOWN' && await this._productoNombrado(user, normalized));
+    if (porNombre) return this._responderConsulta(user, mensaje, { tipo: 'ficha', producto: porNombre }, normalized);
+    if (interpretation.intent === 'UNKNOWN' && !conLeccion) {
+      const producto = await this._ubicarProducto(user, normalized);
+      const tipo = producto && temaDe(normalized);
+      if (tipo) return this._responderConsulta(user, mensaje, { tipo, producto, periodo: detectarPeriodo(normalized) }, normalized);
+    }
+
     if (interpretation.intent === 'SUMMARY') {
       const toolStartedAt = Date.now();
       const result = await tool_resumenDashboard({ user });
@@ -2032,11 +2204,20 @@ class ChatService {
 
     if (interpretation.intent === 'CONTABILIDAD') {
       const toolStartedAt = Date.now();
-      const result = await tool_resumenContabilidad({ user });
+      const result = await tool_resumenContabilidad({ user, periodo: detectarPeriodo(normalizarTexto(mensaje)) });
       console.log(`[CHAT] tool: ${Date.now() - toolStartedAt}ms (resumen_contabilidad)`);
       const respuesta = formatearResultadoTool('resumen_contabilidad', result, {});
       this._saveDirectExchange(user.id, mensaje, respuesta);
       console.log(`[CHAT] ollama: 0ms | total: ${Date.now() - requestStartedAt}ms`);
+      return respuesta;
+    }
+
+    if (interpretation.intent === 'LOW_STOCK') {
+      const toolStartedAt = Date.now();
+      const result = await tool_alertasStock({ user });
+      const respuesta = formatearStockBajo(result, mensaje);
+      this._saveDirectExchange(user.id, mensaje, respuesta);
+      console.log(`[CHAT] tool: ${Date.now() - toolStartedAt}ms (alertas_stock) | ollama: 0ms | total: ${Date.now() - requestStartedAt}ms`);
       return respuesta;
     }
 
@@ -2070,14 +2251,15 @@ class ChatService {
     }
 
     if (interpretation.intent === 'SALES') {
-      const periodo = periodoVentas(mensaje);
+      // "¿cuánto he vendido?" sin más: el mes en curso, y la respuesta lo dice.
+      const periodo = periodoVentas(mensaje) ?? (interpretation.productName ? null : detectarPeriodo('este mes'));
       const salesQuery = interpretation.productName ? { producto: interpretation.productName, periodo } : null;
       if (!salesQuery && interpretation.causal) {
         const respuesta = 'Todavía no puedo analizar por qué cambian tus ventas. Sí puedo decirte cuánto vendiste hoy, esta semana o este mes, o las ventas de un producto.';
         this._saveDirectExchange(user.id, mensaje, respuesta);
         return respuesta;
       }
-      if (!salesQuery && periodo) {
+      if (!salesQuery) {
         const respuesta = (await sinPermiso(user, 'verVentas'))
           ? SIN_PERMISO.mensaje
           : formatearVentasPeriodo(await ventasService.totalPeriodo(user, periodo), periodo);
@@ -2085,11 +2267,6 @@ class ChatService {
         this.productContext.set(user.id, { id: null, nombre: null, intent: 'SALES', tool: null });
         this._saveDirectExchange(user.id, mensaje, respuesta);
         console.log(`[CHAT] tool: ventas_periodo | ollama: 0ms | total: ${Date.now() - requestStartedAt}ms`);
-        return respuesta;
-      }
-      if (!salesQuery) {
-        const respuesta = '¿De qué producto quieres consultar las ventas?';
-        this._saveDirectExchange(user.id, mensaje, respuesta);
         return respuesta;
       }
       const toolStartedAt = Date.now();
@@ -2154,9 +2331,201 @@ class ChatService {
     // texto libre de Ollama como respuesta de negocio ni se reintenta con
     // otro mecanismo — eso era exactamente la cadena de hasta 3 llamadas
     // secuenciales que causaba los ~20s de latencia. Se pide aclaracion real.
-    const respuesta = 'No logré identificar exactamente qué necesitás sobre tu negocio. ¿Podrías reformular la pregunta? Por ejemplo: stock de un producto, ventas, reordenes, ganancias o el producto más vendido.';
+    if (consulta) return this._responderConsulta(user, mensaje, consulta, normalized);
+    const respuesta = NO_ENTENDIDO;
     this._saveDirectExchange(user.id, mensaje, respuesta);
     console.log(`[CHAT][TIMING] sin_resolver total=${Date.now() - requestStartedAt}ms`);
+    return respuesta;
+  }
+
+  /** Categoría, periodo y cantidad de un ranking. "¿Y el menos?" hereda los del anterior. */
+  async _alcanceRanking(user, normalized, continuacion) {
+    const cuantos = Math.min(Number(normalized.match(/\btop (\d+)\b|\b(?:los|las) (\d+) (?:productos? )?(?:que )?(?:mas|menos|mejores|peores)\b/)?.slice(1).find(Boolean)) || 0, 10);
+    const periodo = detectarPeriodo(normalized);
+    const categoria = categoriaEn(normalized, await this._categorias(user));
+    if (continuacion && !periodo && !categoria && !cuantos) return this.productContext.get(user.id)?.alcance ?? {};
+    return { ...(periodo && { periodo }), ...(categoria && { categoria }), ...(cuantos && { cuantos }) };
+  }
+
+  /** "¿Y la semana pasada?" tras preguntar por ganancias o gastos: lo mismo, en otro periodo. */
+  _mismaConsulta(user, normalized) {
+    const tipo = this.productContext.get(user.id)?.consulta;
+    const periodo = tipo && /^(?:y|en|de)\b/.test(normalized) && detectarPeriodo(normalized);
+    return periodo && !quitarPeriodo(normalized).replace(/\b(?:y|en|de|del|el|la|que tal)\b|[^a-z0-9ñ]+/g, '')
+      ? { tipo, periodo } : null;
+  }
+
+  async _categorias(user) {
+    const productos = await productosService.list(user, {});
+    return [...new Set(productos.map((p) => p.categoria).filter(Boolean))];
+  }
+
+  /** "¿Qué bebidas tengo?": el stock de la categoría, si no hay un producto con ese nombre. */
+  async _stockDeCategoria(user, normalized, { intent, productName }) {
+    if (intent !== 'STOCK' && intent !== 'UNKNOWN') return null;
+    const categoria = categoriaEn(normalized, await this._categorias(user));
+    if (!categoria) return null;
+    const inventarios = (await inventarioService.list(user, {})).filter((inv) => inv.producto.categoria === categoria);
+    if (productName && buscarInventariosPorProducto(inventarios, productName).length > 0) return null;
+    const bajos = STOCK_BAJO.test(normalized);
+    if (!bajos && !/\b(?:que|cuales|cuant[oa]s?|hay|tengo|stock|lista|muestrame|ver|productos)\b/.test(normalized)) return null;
+    // "¿y cuál se vende más?" sigue hablando de esta categoría.
+    this.productContext.set(user.id, { id: null, nombre: null, intent: null, tool: null, alcance: { categoria } });
+    const lineas = inventarios.filter((inv) => !bajos || inv.alerta)
+      .map((inv) => `• ${inv.producto.nombre}: ${cantidadTexto(inv.stockActual, inv.producto)}${inv.alerta ? ' (bajo el mínimo)' : ''}`);
+    if (lineas.length === 0) return `No hay productos de ${categoria} con stock bajo.`;
+    return `${categoria}${bajos ? ' con stock bajo' : ''}:\n${lineas.slice(0, 20).join('\n')}`;
+  }
+
+  /** Las palabras del mensaje que nombran un producto del negocio, o null. */
+  async _ubicarProducto(user, normalized) {
+    const palabras = quitarPeriodo(aclarar(normalized)).split(/[^a-z0-9ñ]+/)
+      .filter((p) => p.length > 2 && !NO_NOMBRAN.has(p) && !STOPWORDS_PRODUCTO.has(p));
+    const nombres = (await productosService.list(user, {}))
+      .map(({ nombre }) => normalizarTexto(nombre).split(/[^a-z0-9ñ]+/).filter((t) => t.length > 2));
+    const masHalladas = (coincide) => nombres
+      .map((tokens) => palabras.filter((p) => tokens.some((t) => coincide(p, t))))
+      .reduce((mejor, halladas) => (halladas.length > mejor.length ? halladas : mejor), []);
+    const exactas = masHalladas((p, t) => raiz(p) === raiz(t));
+    if (exactas.length > 0) return exactas.join(' ');
+    // Solo si nada coincide, un error de escritura: "detergnte". Corto no: "hasta" no es "pasta".
+    return masHalladas((p, t) => p.length > 5 && t.length > 5 && similitudTexto(p, t) >= 0.8).join(' ') || null;
+  }
+
+  /** "¿Cuánta leche y huevos hay?": responde por cada uno, o null si no nombra varios. */
+  async _variosProductos(user, mensaje, normalized) {
+    const partes = normalized.split(/\s+y\s+|\s*,\s*/).filter(Boolean);
+    const tipo = temaDe(normalized);
+    if (partes.length < 2 || partes.length > 5 || !['stock', 'ficha', 'ventas'].includes(tipo)) return null;
+    const nombres = [];
+    for (const parte of partes) nombres.push(await this._ubicarProducto(user, parte));
+    const distintos = [...new Set(nombres.filter(Boolean))];
+    if (distintos.length < 2 || distintos.length < partes.length) return null;
+    // "Pan y queso" puede ser un solo producto.
+    if (buscarProductosPorNombre(await productosService.list(user, {}), distintos.join(' ')).length > 0) return null;
+    const respuestas = [];
+    for (const producto of distintos) {
+      respuestas.push(await this._responderConsulta(user, mensaje, { tipo, producto, periodo: detectarPeriodo(normalized) }));
+    }
+    return respuestas.join('\n');
+  }
+
+  /** El nombre tal cual si existe en el catálogo; si no, el que nombra la frase. */
+  async _afinarProducto(user, nombre, normalized) {
+    if (!nombre || buscarProductosPorNombre(await productosService.list(user, {}), nombre).length > 0) return nombre;
+    return await this._ubicarProducto(user, normalized) ?? nombre;
+  }
+
+  /** El mensaje es solo el nombre de un producto ("leche"). */
+  async _productoNombrado(user, normalized) {
+    const nombre = limpiarNombre(normalized);
+    const palabras = nombre.split(/[^a-z0-9ñ]+/).filter(Boolean).map(raiz);
+    if (palabras.length === 0 || palabras.length > 6 || nombre.length < 3) return null;
+    const existe = (await productosService.list(user, {})).some((p) => {
+      const tokens = normalizarTexto(p.nombre).split(/[^a-z0-9ñ]+/).map(raiz);
+      return palabras.every((palabra) => tokens.includes(palabra));
+    });
+    return existe ? nombre : null;
+  }
+
+  /** Responde lo que entendió chat/consultas.js. */
+  async _responderConsulta(user, mensaje, { tipo: pedido, producto: nombrado, periodo, accion, motivo, periodos }, normalized = '') {
+    const anterior = this._lastProduct(user.id);
+    const tipo = pedido !== 'compra_anterior' ? pedido : (anterior ? 'compra' : 'reorden');
+    const producto = pedido === 'compra_anterior' ? anterior : await this._afinarProducto(user, nombrado, normalized);
+    const conHerramienta = async (nombre, tool, args, intent) => {
+      const result = await tool({ user, ...args });
+      if (intent && result.success) {
+        const dato = Array.isArray(result.data) ? result.data[0] : result.data;
+        this._rememberProduct(user.id, dato?.producto ? { nombre: dato.producto.nombre ?? dato.producto } : dato, intent, nombre);
+      }
+      return nombre === 'decidir_compra' ? formatearDecisionCompra(result, args) : formatearResultadoTool(nombre, result, args);
+    };
+    const responder = {
+      accion: async () => {
+        const [capacidad, texto] = TEXTO_ACCION[accion];
+        return capacidad && await sinPermiso(user, capacidad)
+          ? 'Tu rol no permite hacer eso. Escribe «¿qué puedo hacer?» y te digo qué sí puedes.'
+          : texto;
+      },
+      sin_dato: async () => TEXTO_SIN_DATO[motivo],
+      // Los explican las lecciones; si están apagadas, se admite.
+      concepto: async () => NO_ENTENDIDO,
+      ventas_total: async () => {
+        if (await sinPermiso(user, 'verVentas')) return SIN_PERMISO.mensaje;
+        const rango = periodo ?? detectarPeriodo('este mes');
+        const total = await ventasService.totalPeriodo(user, rango);
+        const promedio = total.numeroVentas > 0 ? ` En promedio, $${Math.round(total.ingresos / total.numeroVentas)} por venta.` : '';
+        this.productContext.set(user.id, { id: null, nombre: null, intent: 'SALES', tool: null });
+        return formatearVentasPeriodo(total, rango) + promedio;
+      },
+      ficha: () => conHerramienta('info_producto', tool_infoProducto, { producto }, 'PRODUCT_INFO'),
+      costo: async () => {
+        if (await sinPermiso(user, 'verCostoProducto')) return SIN_PERMISO.mensaje;
+        return conHerramienta('info_producto', tool_infoProducto, { producto }, 'PRODUCT_INFO');
+      },
+      ventas: () => conHerramienta('consultar_ventas_producto', tool_consultarVentasProducto, { producto, periodo }, 'SALES'),
+      comparar_ventas: async () => {
+        if (await sinPermiso(user, 'verVentas')) return SIN_PERMISO.mensaje;
+        const totales = await Promise.all(periodos.map((p) => ventasService.totalPeriodo(user, p)));
+        return periodos.map((p, i) => formatearVentasPeriodo(totales[i], p)).join('\n');
+      },
+      ganancia_producto: async () => {
+        if (await sinPermiso(user, 'verReportesFinancieros')) return SIN_PERMISO.mensaje;
+        const rango = periodo ?? detectarPeriodo('este mes');
+        const match = buscarProductosPorNombre(await ventasService.masRentable(user, { periodo: rango }), producto)[0];
+        if (!match) return `No hay ventas registradas de «${producto}» ${enFrase(rango.etiqueta)}.`;
+        this._rememberProduct(user.id, match, 'TOP_PROFIT_PRODUCT', 'producto_mas_rentable');
+        return `${rango.etiqueta} ${match.nombre} te dejó $${Math.round(match.margen)} de margen, con ${unidadesRankingTexto(match)} vendidas. No descuenta los gastos del negocio.`;
+      },
+      stock: () => conHerramienta('consultar_stock', tool_consultarStock, { producto }, 'STOCK'),
+      compra: () => conHerramienta('decidir_compra', tool_decidirCompra, { producto, diasForecast: 30 }, 'REORDER'),
+      reorden: () => conHerramienta('sugerir_reorden', tool_sugerirReorden, { diasForecast: 30 }),
+      gasto: async () => {
+        const result = await tool_resumenContabilidad({ user, periodo });
+        if (!result.success) return result.mensaje;
+        const { periodo: etiqueta, gastos, gastosPorCategoria = [] } = result.data;
+        if (!gastos) return `${etiqueta} no hay gastos registrados. Se anotan en «Contabilidad», con «Registrar gasto».`;
+        return `${etiqueta} gastaste $${gastos}:\n${gastosPorCategoria.map((g) => `• ${g.categoria.charAt(0)}${g.categoria.slice(1).toLowerCase()}: $${g.total}`).join('\n')}\nNo incluye lo que costó la mercancía vendida.`;
+      },
+      ganancia: () => conHerramienta('resumen_contabilidad', tool_resumenContabilidad, { periodo }),
+      prediccion: async () => {
+        if (await sinPermiso(user, 'verPredicciones')) return SIN_PERMISO.mensaje;
+        if (!producto) return 'Puedo predecir la demanda de un producto a la vez. ¿De cuál? Por ejemplo: «¿cuánto voy a vender de arroz la próxima semana?».';
+        return conHerramienta('predecir_demanda', tool_predecirDemanda, { producto, dias: detectarDiasPeriodo(mensaje) || 7 }, 'PREDICTION');
+      },
+      valor_inventario: async () => {
+        const result = await tool_resumenContabilidad({ user });
+        return result.success ? `Tu inventario vale $${result.data.capitalInventario} al costo.` : result.mensaje;
+      },
+      precios: async () => {
+        const baratos = /\b(?:barat|economic)|\bmas bajo|\bmenos (?:car|costos)/.test(normalizarTexto(mensaje));
+        const productos = (await productosService.list(user, {})).sort((a, b) => (baratos ? 1 : -1) * (a.precioVenta - b.precioVenta));
+        if (productos.length === 0) return 'Todavía no tienes productos registrados.';
+        const lineas = productos.slice(0, 3).map((p) => `• ${p.nombre}: $${p.precioVenta}${p.granel && p.unidadVenta ? ` por ${p.unidadVenta}` : ''}`);
+        return `Los de precio más ${baratos ? 'bajo' : 'alto'}:\n${lineas.join('\n')}`;
+      },
+      catalogo: async () => {
+        const productos = await productosService.list(user, {});
+        if (productos.length === 0) return 'Todavía no tienes productos registrados.';
+        const porCategoria = new Map();
+        for (const p of productos) porCategoria.set(p.categoria || 'Sin categoría', (porCategoria.get(p.categoria || 'Sin categoría') ?? 0) + 1);
+        const detalle = [...porCategoria].sort((a, b) => b[1] - a[1]).map(([c, n]) => `• ${c}: ${n}`);
+        return `Tienes ${productos.length} ${productos.length === 1 ? 'producto' : 'productos'}:\n${detalle.join('\n')}`;
+      },
+      sin_movimiento: async () => {
+        if (await sinPermiso(user, 'verVentas')) return SIN_PERMISO.mensaje;
+        const condiciones = await accesoCondiciones(user, 'verVentas');
+        const vendidos = new Set((await ventasService.masVendido(user, { dias: 30 })).map((p) => p.id));
+        const quietos = (await productosService.list(user, {})).filter((p) => cumpleAcceso(p, condiciones) && !vendidos.has(p.id));
+        if (quietos.length === 0) return 'Todos tus productos se vendieron al menos una vez en los últimos 30 días. Para ver los más lentos, pregunta «¿cuáles son los 5 menos vendidos?».';
+        const resto = quietos.length > 15 ? `\nY ${quietos.length - 15} más.` : '';
+        return `Sin ventas en los últimos 30 días:\n${quietos.slice(0, 15).map((p) => `• ${p.nombre}`).join('\n')}${resto}`;
+      },
+    }[tipo];
+    const respuesta = await responder();
+    if (tipo === 'ganancia' || tipo === 'gasto') this.productContext.set(user.id, { id: null, nombre: null, intent: null, tool: null, consulta: tipo });
+    this._saveDirectExchange(user.id, mensaje, respuesta);
     return respuesta;
   }
 
@@ -2219,6 +2588,7 @@ class ChatService {
 module.exports = new ChatService();
 module.exports.__testables = {
   detectarIntencion,
+  formatearStockBajo,
   extraerProductoDecision,
   extraerProductoAclaracion,
   normalizarTexto,

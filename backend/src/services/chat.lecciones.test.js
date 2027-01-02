@@ -2,6 +2,8 @@
  * Lecciones dentro del chat. Requiere la base con el seed, como
  * chat.service.pilot.test.js; las lecciones y Ollama son simulados.
  */
+// Estas pruebas parten de las lecciones apagadas, diga lo que diga el .env local.
+process.env.RAG_HABILITADO = 'false';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const chat = require('./chat.service');
@@ -30,10 +32,11 @@ async function conversar(lecciones, mensajes, llm) {
 }
 const responde = (texto) => () => ({ estado: 'respondida', texto });
 
-test('desactivado por defecto: una duda se responde como antes', async () => {
+test('desactivado por defecto: indica la pantalla si la conoce y, si no, lo admite', async () => {
   assert.equal(chat._lecciones(), null);
-  const { respuestas } = await conversar(null, ['¿Cómo invito a un vendedor?']);
-  assert.match(respuestas[0], /No logré identificar/);
+  const { respuestas } = await conversar(null, ['¿Cómo invito a un vendedor?', '¿Cómo conecto Shopify?']);
+  assert.match(respuestas[0], /«Equipo»/);
+  assert.match(respuestas[1], /No logré identificar/);
 });
 
 test('una duda se responde con la lección y un dato no la consulta', async () => {
@@ -84,6 +87,13 @@ test('lo que nadie supo resolver se intenta con las lecciones, después de las h
   assert.equal(respuestas[0], 'La app no maneja fiado.');
   const sin = await conversar(() => ({ estado: 'sin_leccion' }), ['blablabla zzz']);
   assert.match(sin.respuestas[0], /No logré identificar/);
+});
+
+test('si no hay lección para una acción, queda la pantalla donde se hace', async () => {
+  const sin = () => ({ estado: 'sin_leccion' });
+  const llm = { chat: async () => ({ content: '', toolCalls: [] }) };
+  const { respuestas } = await conversar(sin, ['se vencieron tres yogures'], llm);
+  assert.match(respuestas[0], /«Inventario»/);
 });
 
 test('registra solo lo que no tiene lección, y un fallo al registrar no afecta al chat', async () => {

@@ -2,6 +2,8 @@
  * Lecciones y preguntas sin respuesta a través de las rutas reales, contra una base
  * MySQL propia que se crea y se borra aquí; sin MySQL se omite.
  */
+// Estas pruebas parten de las lecciones apagadas, diga lo que diga el .env local.
+process.env.RAG_HABILITADO = 'false';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PrismaClient } = require('@prisma/client');

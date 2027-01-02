@@ -15,6 +15,22 @@ test('detectarPeriodo usa el calendario de Colombia, no el del servidor', () => 
   assert.deepEqual(rango('cuanto vendi ayer'), ['Ayer', '2026-12-22T05:00:00.000Z', '2026-12-23T04:59:59.999Z']);
 });
 
+test('detectarPeriodo entiende dias, meses y años con nombre', () => {
+  // AHORA es miércoles 23 de diciembre: "el miércoles" es el anterior, no hoy.
+  assert.deepEqual(rango('cuanto vendi el lunes'), ['El lunes', '2026-12-21T05:00:00.000Z', '2026-12-22T04:59:59.999Z']);
+  assert.deepEqual(rango('el miércoles'.normalize('NFD').replace(/[\u0300-\u036f]/g, '')), ['El miércoles', '2026-12-16T05:00:00.000Z', '2026-12-17T04:59:59.999Z']);
+  assert.deepEqual(rango('el fin de semana'), ['El fin de semana', '2026-12-19T05:00:00.000Z', '2026-12-21T04:59:59.999Z']);
+  assert.equal(quitarPeriodo('cerveza el fin de semana'), 'cerveza');
+  assert.deepEqual(rango('antier'), ['Antier', '2026-12-21T05:00:00.000Z', '2026-12-22T04:59:59.999Z']);
+  assert.deepEqual(rango('en octubre'), ['En octubre', '2026-10-01T05:00:00.000Z', '2026-11-01T04:59:59.999Z']);
+  assert.deepEqual(rango('en diciembre'), ['En diciembre', '2026-12-01T05:00:00.000Z', AHORA.toISOString()]);
+  assert.deepEqual(rango('en marzo de 2025'), ['En marzo de 2025', '2025-03-01T05:00:00.000Z', '2025-04-01T04:59:59.999Z']);
+  assert.deepEqual(rango('en 2025'), ['En 2025', '2025-01-01T05:00:00.000Z', '2026-01-01T04:59:59.999Z']);
+  assert.equal(detectarPeriodo('en 2030', AHORA), null);
+  assert.equal(quitarPeriodo('cuanta leche vendi en octubre de 2026'), 'cuanta leche vendi');
+  assert.equal(quitarPeriodo('galletas mayo'), 'galletas mayo');
+});
+
 test('detectarPeriodo distingue periodo en curso, anterior y ultimos N dias', () => {
   assert.deepEqual(rango('esta semana'), ['Esta semana', '2026-12-21T05:00:00.000Z', AHORA.toISOString()]);
   assert.deepEqual(rango('la semana pasada'), ['La semana pasada', '2026-12-14T05:00:00.000Z', '2026-12-21T04:59:59.999Z']);

@@ -134,6 +134,29 @@ const pymeIdsConCapacidad = async (user, capacidad) => {
   return Array.from(ids);
 };
 
+// Negocios del usuario con sus roles en cada uno, para explicarle qué puede
+// hacer. Quien tiene varias membresías en un negocio (una por sede) los suma.
+const rolesPorPyme = async (user) => {
+  if (user.rol === 'ADMIN') return [{ nombre: 'todos los negocios', roles: ['OWNER'] }];
+
+  const [pymesPropias, membresias] = await Promise.all([
+    prisma.pyme.findMany({ where: { userId: user.id }, select: { id: true, nombre: true } }),
+    prisma.pyme_membresia.findMany({
+      where: { userId: user.id, activo: true, estado: 'ACEPTADA' },
+      include: { rolesExtra: true, pyme: { select: { nombre: true } } },
+    }),
+  ]);
+
+  const accesos = new Map(pymesPropias.map((p) => [p.id, { nombre: p.nombre, roles: ['OWNER'] }]));
+  for (const m of membresias) {
+    const previo = accesos.get(m.pymeId);
+    if (previo?.roles.includes('OWNER')) continue;
+    const roles = [...(previo?.roles ?? []), m.rol, ...m.rolesExtra.map((r) => r.rol)];
+    accesos.set(m.pymeId, { nombre: m.pyme?.nombre ?? null, roles: [...new Set(roles)] });
+  }
+  return Array.from(accesos.values());
+};
+
 // true solo si el usuario tiene la capacidad en TODAS las PYMES a las que
 // tiene acceso (vista agregada "todas mis PYMES" sin pymeId puntual) — así
 // no se filtra de más un número de una PYME donde sí tiene permiso, ni se
@@ -188,6 +211,7 @@ module.exports = {
   exigirCapacidad,
   pymeIdsConCapacidad,
   capacidadEnTodas,
+  rolesPorPyme,
   ocultarCosto,
   ocultarCostoVenta,
 };

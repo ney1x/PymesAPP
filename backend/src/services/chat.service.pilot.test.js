@@ -9,9 +9,12 @@
  * cuantas veces se invoco ese mock: eso es literalmente ollama_ms=0 vs >0,
  * sin depender de timings de red reales.
  */
+// Estas pruebas parten de las lecciones apagadas, diga lo que diga el .env local.
+process.env.RAG_HABILITADO = 'false';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const chatService = require('./chat.service');
+const inventarioService = require('./inventario.service');
 
 const TEST_USER = { id: 2, rol: 'COMERCIANTE' };
 
@@ -526,6 +529,28 @@ test('REORDER global ("que debo reordenar") no llama al piloto de Ollama', async
   }
 });
 
+test('"que productos estan bajos" lista solo los que no llegan al minimo, sin Ollama', async () => {
+  const mockLLM = makeMockLLM({});
+  const originalLLM = chatService.llm;
+  chatService.llm = mockLLM;
+  chatService.limpiarHistorial(TEST_USER.id);
+
+  try {
+    const bajos = await inventarioService.list(TEST_USER, { alertas: 'true' });
+    const r = await chatService.procesarMensaje(TEST_USER, '¿Qué productos están bajos?');
+    if (bajos.length === 0) {
+      assert.match(r, /No hay productos con stock bajo/);
+    } else {
+      assert.equal(r.split('\n').length, Math.min(bajos.length, 10));
+      for (const inv of bajos.slice(0, 10)) assert.ok(r.includes(inv.producto.nombre), inv.producto.nombre);
+    }
+    assert.equal(mockLLM.callCount, 0);
+  } finally {
+    chatService.llm = originalLLM;
+    chatService.limpiarHistorial(TEST_USER.id);
+  }
+});
+
 /**
  * Caso reportado: "ok y el menos?" como UN SOLO mensaje (no dos turnos).
  * mockLLM vacio: si Ollama fuera llamado, el test falla ruidosamente.
@@ -1005,7 +1030,7 @@ test('SEGURIDAD: si Ollama responde texto libre sin tool_call, NUNCA se acepta c
     const r = await chatService.procesarMensaje(TEST_USER, '¿Cuáles son mis ganancias?');
     assert.notEqual(r, textoAlucinado, 'el texto libre de Ollama nunca debe llegar tal cual al usuario');
     assert.doesNotMatch(r, /necesitaría información sobre los precios/i);
-    assert.match(r, /No logré identificar/i, 'debe caer en la aclaracion generica y segura, no en la alucinacion de Ollama');
+    assert.match(r, /utilidad neta \$/, 'responde con los datos reales de contabilidad, no con la alucinacion de Ollama');
     assert.equal(mockLLM.callCount, 1);
   } finally {
     chatService.llm = originalLLM;
@@ -1152,7 +1177,7 @@ test('una tool sin parametros acepta argumentos vacios o nulos', async () => {
 // --- PERMISOS: el asistente respeta la misma matriz de roles que las pantallas ---
 const prisma = require('../lib/prisma');
 const EMPLEADO = { id: -5, rol: 'COMERCIANTE' };
-const SIN_PERMISO = 'Tu rol no tiene permiso para ver esa información.';
+const SIN_PERMISO = 'Tu rol no tiene permiso para ver esa información. Escribe «¿qué puedo hacer?» y te digo qué puedes consultar.';
 
 // Ejecuta `fn` como un empleado con esos roles (uno por PYME) sin escribir en
 // la base: solo se simulan sus membresías; productos y ventas son los del seed.
@@ -1227,6 +1252,51 @@ test('PERMISOS: un ANALISTA y el dueño siguen viendo la información financiera
   await verificar(TEST_USER);
 });
 
+test('PERMISOS: predicciones solo para roles con verPredicciones', async () => {
+  const mensaje = 'cuanto voy a vender de gaseosa la proxima semana';
+  for (const rol of ['VENDEDOR', 'INVENTARIO']) {
+    await comoEmpleado([rol], async () => {
+      const [r] = await preguntarSinLLM([mensaje], EMPLEADO);
+      assert.equal(r, SIN_PERMISO, rol);
+    });
+  }
+  await comoEmpleado(['ANALISTA'], async () => {
+    const [r] = await preguntarSinLLM([mensaje], EMPLEADO);
+    assert.match(r, /Gaseosa/);
+  });
+  const [dueno] = await preguntarSinLLM([mensaje], TEST_USER);
+  assert.match(dueno, /Gaseosa/);
+});
+
+test('PERMISOS: tampoco predice si la consulta la elige el modelo', async () => {
+  const originalLLM = chatService.llm;
+  chatService.llm = makeMockLLM({ 'hazme el calculo ese': toolCall('predecir_demanda', { producto: 'gaseosa' }) });
+  try {
+    await comoEmpleado(['VENDEDOR'], async () => {
+      assert.equal(await chatService.procesarMensaje(EMPLEADO, 'hazme el calculo ese'), SIN_PERMISO);
+    });
+  } finally {
+    chatService.llm = originalLLM;
+    chatService.limpiarHistorial(EMPLEADO.id);
+  }
+});
+
+test('PERMISOS: "que puedo hacer" responde segun el rol de quien pregunta', async () => {
+  await comoEmpleado(['VENDEDOR'], async () => {
+    const [r] = await preguntarSinLLM(['¿Qué puedo hacer?'], EMPLEADO);
+    assert.match(r, /Vendedor/);
+    assert.match(r, /no incluye.*ganancias y gastos/);
+  });
+  await comoEmpleado(['INVENTARIO'], async () => {
+    const [r] = await preguntarSinLLM(['por que no puedo ver las ventas'], EMPLEADO);
+    assert.match(r, /Inventario/);
+    assert.match(r, /no incluye.*ventas/);
+  });
+  const [dueno] = await preguntarSinLLM(['ayuda'], TEST_USER);
+  assert.match(dueno, /Dueño/);
+  assert.doesNotMatch(dueno, /no incluye/);
+});
+
 test('PERMISOS: con varias PYMES solo se suman aquellas donde el rol lo permite', async () => {
   const original = prisma.venta.findMany;
   const consultas = [];
@@ -1274,6 +1344,115 @@ test('PERMISOS: un comerciante que aún no tiene PYME no recibe un aviso de perm
   const [hoy, rentable] = await preguntarSinLLM(['cuanto vendi hoy', 'cual es el producto mas rentable'], nuevo);
   assert.equal(hoy, 'Hoy no hay ventas registradas.');
   assert.match(rentable, /No hay ventas registradas/);
+});
+
+// --- Consultas que antes solo entendía el modelo (chat/consultas.js) ---
+test('CONSULTAS: un ranking respeta el periodo, la categoria y la cantidad pedida', async () => {
+  const ventasService = require('./ventas.service');
+  const original = ventasService.masVendido;
+  const pedidos = [];
+  ventasService.masVendido = (user, opciones) => { pedidos.push(opciones); return original(user, opciones); };
+  try {
+    const [semana, bebida, lista, historico] = await preguntarSinLLM([
+      'lo mas vendido este mes', 'cual es la bebida mas vendida', 'los 3 productos mas vendidos', 'cual es el producto mas vendido',
+    ]);
+    assert.equal(pedidos[0].periodo.etiqueta, 'Este mes');
+    assert.match(semana, /este mes/);
+    assert.equal(pedidos[1].categoria, 'Bebidas');
+    assert.match(bebida, /Gaseosa/);
+    assert.match(lista, /^Más vendidos:\n1\. .+\n2\. .+\n3\. /);
+    assert.equal(pedidos[3].periodo, null);
+    assert.doesNotMatch(historico, /este mes/);
+  } finally {
+    ventasService.masVendido = original;
+  }
+});
+
+test('CONSULTAS: "y el menos?" conserva el periodo del ranking anterior', async () => {
+  const [, menos] = await preguntarSinLLM(['lo mas vendido este mes', 'y el menos?']);
+  assert.match(menos, /menos vendido este mes/);
+});
+
+test('CONSULTAS: la ganancia es la del periodo pedido, no siempre la de este mes', async () => {
+  const [mes, pasado, hoy] = await preguntarSinLLM(['cuanto gane este mes', 'cuanto gane el mes pasado', 'cuanto gane hoy']);
+  assert.match(mes, /^Este mes: /);
+  assert.match(pasado, /^El mes pasado: /);
+  assert.match(hoy, /^Hoy: /);
+  assert.notEqual(mes.split(': ')[1], pasado.split(': ')[1]);
+});
+
+test('CONSULTAS: precio para todos, costo y margen solo para quien puede verlos', async () => {
+  await comoEmpleado(['VENDEDOR'], async () => {
+    const [precio, costo, margen] = await preguntarSinLLM(['cuanto cuesta la gaseosa', 'costo de la gaseosa', 'cuanto gano con la gaseosa'], EMPLEADO);
+    assert.match(precio, /precio \$\d+/);
+    assert.doesNotMatch(precio, /costo|margen|undefined|NaN/);
+    assert.equal(costo, SIN_PERMISO);
+    assert.equal(margen, SIN_PERMISO);
+  });
+  const [dueno] = await preguntarSinLLM(['costo de la gaseosa']);
+  assert.match(dueno, /costo \$\d+, margen \$\d+/);
+});
+
+test('CONSULTAS: los permisos tambien valen para las preguntas nuevas', async () => {
+  await comoEmpleado(['INVENTARIO'], async () => {
+    for (const m of ['lo mas vendido esta semana', 'cuanto gane hoy', 'cuanto vale mi inventario', 'cuando se me acaba el arroz', 'que productos no se venden']) {
+      assert.equal((await preguntarSinLLM([m], EMPLEADO))[0], SIN_PERMISO, m);
+    }
+    assert.match((await preguntarSinLLM(['vende 2 gaseosas'], EMPLEADO))[0], /^Tu rol no permite/);
+  });
+});
+
+test('CONSULTAS: ficha, categoria y nombre suelto siguen la conversacion', async () => {
+  const [precio, queda, bebidas] = await preguntarSinLLM(['precio de la gaseosa', 'y cuanto queda?', 'que bebidas tengo']);
+  assert.match(precio, /Gaseosa.*precio \$/);
+  assert.match(queda, /Tienes .* de Gaseosa/);
+  assert.match(bebidas, /^Bebidas:\n• Gaseosa/);
+  // Un nombre suelto lo intenta primero el modelo; sin modelo, responde la ficha.
+  const originalLLM = chatService.llm;
+  chatService.llm = makeMockLLM({});
+  try {
+    assert.match(await chatService.procesarMensaje(TEST_USER, 'gaseosa'), /Gaseosa.*precio \$/);
+  } finally {
+    chatService.llm = originalLLM;
+    chatService.limpiarHistorial(TEST_USER.id);
+  }
+});
+
+test('CONSULTAS: la conversacion sigue sin repetir el tema', async () => {
+  const [, pasada] = await preguntarSinLLM(['cuanto gane este mes', 'y la semana pasada?']);
+  assert.match(pasada, /^La semana pasada: utilidad neta/);
+  const [, ventas] = await preguntarSinLLM(['precio de la gaseosa', 'y cuanto vendi?']);
+  assert.match(ventas, /Gaseosa/);
+  const [, compra] = await preguntarSinLLM(['precio de la gaseosa', 'entonces cuanta pido?']);
+  assert.match(compra, /comprar más.*Gaseosa/);
+  const [, categoria] = await preguntarSinLLM(['que bebidas tengo', 'y cual se vende mas?']);
+  assert.match(categoria, /categoria "Bebidas"/);
+});
+
+test('CONSULTAS: ubica el producto en cualquier parte de la frase', async () => {
+  const originalLLM = chatService.llm;
+  chatService.llm = makeMockLLM({});
+  const preguntar = async (m) => {
+    chatService.limpiarHistorial(TEST_USER.id);
+    return chatService.procesarMensaje(TEST_USER, m);
+  };
+  try {
+    assert.match(await preguntar('la gaseosa cuanto vale'), /Gaseosa.*precio \$/);
+    assert.match(await preguntar('tengo suficiente gaseosa?'), /Tienes .* de Gaseosa/);
+    assert.match(await preguntar('hasta cuando me dura la gaseosa'), /Para Gaseosa/);
+    const varios = await preguntar('cuanta gaseosa y panela hay');
+    assert.match(varios, /de Gaseosa.*\nTienes .* de Panela/);
+    assert.match(await preguntar('cuanto hay de iphone'), /No encuentro "iphone"/);
+  } finally {
+    chatService.llm = originalLLM;
+    chatService.limpiarHistorial(TEST_USER.id);
+  }
+});
+
+test('CONSULTAS: preguntar por gastos responde los gastos', async () => {
+  const [mes, antiguo] = await preguntarSinLLM(['cuales son mis gastos', 'cuanto gaste en enero de 2020']);
+  assert.match(mes, /^Este mes (?:gastaste \$\d+:\n• |no hay gastos registrados)/);
+  assert.match(antiguo, /^En enero de 2020 no hay gastos registrados/);
 });
 
 const ERROR_GENERICO = 'No pude obtener esa información en este momento. Inténtalo de nuevo.';
