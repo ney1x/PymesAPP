@@ -1,12 +1,68 @@
-# Plataforma Inteligente de Gestión de Inventarios para PYMES
+<div align="center">
+
+# PymesAPP
+
+**Inventario, ventas y predicción de demanda para tiendas de barrio y pequeños negocios.**
 
 [![CI](https://github.com/ney1x/PymesAPP/actions/workflows/ci.yml/badge.svg)](https://github.com/ney1x/PymesAPP/actions/workflows/ci.yml)
+![React](https://img.shields.io/badge/React-18-102A43?logo=react)
+![Node.js](https://img.shields.io/badge/Node.js-Express-102A43?logo=nodedotjs)
+![MySQL](https://img.shields.io/badge/MySQL-8-102A43?logo=mysql&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-LightGBM-102A43?logo=fastapi)
+![Docker](https://img.shields.io/badge/Docker-Compose-102A43?logo=docker)
 
-Sistema web para la administración de inventarios de pequeñas y medianas empresas, con un asistente conversacional impulsado por IA (Ollama + tool calling) y un motor de Machine Learning (varios modelos LightGBM en cascada, con fallback a Random Forest y heurística) para predicción de demanda.
+[Qué hace](#qué-hace) · [Probarlo](#probarlo-sin-instalar-servidores) · [Arquitectura](#arquitectura) · [Docker](#docker) · [Desarrollo local](#desarrollo-local) · [Autores](#autores)
+
+<img src="docs/media/recorrido.gif" alt="Recorrido por PymesAPP: dashboard, una venta con productos por unidad, por caja y a granel, predicción de demanda y una pregunta al asistente" width="880">
+
+<sub>Venta por unidad, por caja y a granel, predicción y asistente en 25 segundos. <a href="docs/media/recorrido.mp4">Ver el video en mejor calidad</a>.</sub>
+
+</div>
+
+PymesAPP le dice a un comerciante qué tiene, qué está vendiendo y qué debe pedir. Une la caja, el inventario y la contabilidad con un motor de Machine Learning que estima la demanda y un asistente que responde preguntas sobre el negocio.
+
+> Las imágenes y el video son del [modo demo](#probarlo-sin-instalar-servidores), con una tienda ficticia. El demo usa un modelo de predicción simple y responde el chat con reglas fijas; la instalación con Docker usa LightGBM y Ollama.
 
 ---
 
-# Características principales
+## Qué hace
+
+### Vender por unidad, por caja o a granel
+
+Se escanea el código (pistola o cámara) y el sistema reconoce la presentación. Lo que se vende a granel se cobra por peso o por importe: «deme $2.000 de arroz». Calcula el vuelto y no deja confirmar si el pago no alcanza.
+
+<img src="docs/media/ventas.png" alt="Pantalla de ventas con un producto por unidad, una caja de 24 y arroz a granel cobrado por importe" width="880">
+
+### Saber qué pedir
+
+El motor estima la demanda de cada producto y la compara con el stock. El tablero de alertas ordena la reposición por urgencia.
+
+| Predicción de demanda | Alertas de reposición |
+|---|---|
+| <img src="docs/media/prediccion.png" alt="Predicción de demanda con recomendación y confianza por producto"> | <img src="docs/media/alertas.png" alt="Alertas de reposición ordenadas por urgencia con las unidades a pedir"> |
+
+### Preguntarle al negocio
+
+El asistente está disponible en toda la aplicación. Consulta stock, ventas, rentabilidad y predicciones con los datos reales de la base, y también crea productos.
+
+<img src="docs/media/asistente.png" alt="Asistente respondiendo cuánto stock queda de un producto y cuánto se venderá la próxima semana" width="880">
+
+### Ver cómo va el negocio
+
+| Dashboard | Contabilidad |
+|---|---|
+| <img src="docs/media/dashboard.png" alt="Dashboard con ingresos, margen, alertas y ventas del último mes"> | <img src="docs/media/contabilidad.png" alt="Contabilidad con utilidad neta, costos y gastos del trimestre"> |
+| **Inventario** | **Equipo y roles** |
+| <img src="docs/media/inventario.png" alt="Inventario con stock, mínimo y estado de cada producto"> | <img src="docs/media/equipo.png" alt="Equipo con el rol y la sede de cada miembro"> |
+
+### Usarlo desde el teléfono
+
+<img src="docs/media/movil.png" alt="Dashboard, ventas y alertas en un teléfono" width="760">
+
+<details>
+<summary><b>Lista completa de funciones</b></summary>
+
+<br>
 
 - Autenticación mediante JWT, con verificación de correo al registrarse y recuperación de contraseña por código (ambos vía correo electrónico).
 - Gestión de PYMES, cada una con múltiples sedes. Un miembro invitado puede abandonar una PYME por su cuenta cuando quiera, sin depender del dueño; editar o eliminar una PYME es exclusivo del dueño (`OWNER`) — los demás roles ven su propio rol en vez de esos controles.
@@ -22,28 +78,37 @@ Sistema web para la administración de inventarios de pequeñas y medianas empre
 - Dashboard con indicadores.
 - Despliegue completo mediante Docker.
 
+</details>
+
 ---
 
-# Arquitectura
+## Probarlo sin instalar servidores
 
-```
-                React + Vite
-              (incluye Asistente IA)
-                      │
-                      ▼
-             Backend (Node.js)
-          Express + Prisma ORM
-                      │
-        ┌─────────────┼──────────────┐
-        ▼             ▼              ▼
-     MySQL         Ollama         ML Service
-(ai_inventory)   (Qwen3:8B +    FastAPI + Python
-                 tool calling)         │
-                                       ▼
-                             Motor IA (LightGBM)
+El modo demo es un solo archivo HTML con la aplicación completa y datos de ejemplo. No necesita Docker, base de datos ni internet una vez generado. Requiere Node.js 18 o superior.
+
+```bash
+git clone https://github.com/ney1x/PymesAPP.git
+cd PymesAPP/frontend
+npm install
+npm run build:demo
 ```
 
-### Tecnologías
+Abre `frontend/dist-demo/PymesAPP-demo.html` con doble clic y entra con cualquiera de los roles: dueña, vendedora, inventario o analista. Detalles en [`frontend/demo/README.md`](frontend/demo/README.md).
+
+Para la instalación real, ve a [Docker](#docker).
+
+---
+
+## Arquitectura
+
+```mermaid
+flowchart TD
+    F["Frontend<br/>React + Vite"] -->|REST + JWT| B["Backend<br/>Express + Prisma"]
+    B --> D[("MySQL 8<br/>ai_inventory")]
+    B -->|tool calling| O["Ollama<br/>Qwen3:8B"]
+    B -->|predicción| M["ML Service<br/>FastAPI + LightGBM"]
+    M --> D
+```
 
 | Capa | Tecnología |
 |------|------------|
@@ -55,74 +120,49 @@ Sistema web para la administración de inventarios de pequeñas y medianas empre
 | Predicción de demanda | Python + FastAPI + LightGBM (cascada de modelos, con respaldo a Random Forest y heurística) |
 | Contenedores | Docker + Docker Compose |
 
----
+### Qué pasa al registrar una venta
 
-# Estructura del proyecto
+```mermaid
+sequenceDiagram
+    participant F as Frontend
+    participant B as Backend
+    participant D as MySQL
+    participant M as ML Service
+    F->>B: Registrar venta
+    B->>D: Descontar stock y guardar histórico
+    B-->>F: Venta confirmada
+    B->>M: Solicitar nueva predicción
+    M-->>B: Demanda estimada
+    B->>D: Guardar predicción
+```
+
+### Estructura del proyecto
 
 ```
 PymesAPP
-│
-├── backend/
-│
-├── frontend/
-│
-├── ml-service/
-│
-├── docker-compose.yml
-│
-├── Dockerfiles
-│
-└── README.md
+├── frontend/      Aplicación web (React) y modo demo
+├── backend/       API REST, reglas de negocio y asistente
+├── ml-service/    Predicción de demanda y reentrenamiento
+├── desktop/       Demo empaquetado para Windows
+├── android/       Demo empaquetado para Android
+├── docs/          Bitácora de cambios, imágenes y video
+└── docker-compose.yml
 ```
 
 ---
 
-# Flujo de una predicción
-
-```
-Usuario
-     │
-     ▼
-Frontend
-     │
-     ▼
-Backend
-     │
-     ▼
-ML Service
-     │
-     ▼
-Motor LightGBM
-     │
-     ▼
-Predicción
-```
-
----
-
-# Flujo de una venta
-
-1. Registrar venta.
-2. Actualizar inventario.
-3. Guardar histórico.
-4. Solicitar nueva predicción.
-5. Guardar resultado.
-6. Actualizar dashboard.
-
----
-
-# Presentaciones: unidad y caja
+## Presentaciones: unidad y caja
 
 Un mismo producto puede venderse **suelto y por caja** sin crear dos productos ni duplicar el stock.
 
-### Principio
+#### Principio
 
 - **Un solo stock, en unidad base** (la unidad más chica). La caja es solo otra forma de vender/comprar.
 - El **ticket** conserva lo que pidió el cliente: `1 caja` o `30 unidades`, cada uno con su precio.
 - El **inventario, el ranking de unidades vendidas y el espejo al motor de IA** siempre razonan en unidad base: vender 1 caja de 40 descuenta 40 y el modelo registra 40.
 - "Cajas disponibles" es un dato **calculado** (`stock ÷ unidades por caja`), nunca un segundo contador que se pueda desincronizar.
 
-### Cómo se configura
+#### Cómo se configura
 
 En el formulario de producto (Productos o Inventario), sección **"Venta por caja (opcional)"**:
 
@@ -139,20 +179,20 @@ Los tres casos posibles:
 2. **Por unidad y por caja** — se completan; el POS ofrece elegir presentación y el escáner distingue por código.
 3. **Solo por caja** (six-pack indivisible) — se registra la caja/six-pack *como si fuera la unidad*, sin campos de caja.
 
-### En la base de datos
+#### En la base de datos
 
 - `producto`: `unidadesPorCaja`, `codigoCaja`, `precioCaja`, `costoCaja` (todos opcionales).
 - `venta`: `presentacion` (`UNIDAD` | `CAJA`) y `factorPresentacion` (1 para unidad, `unidadesPorCaja` para caja). Unidades base de una línea = `cantidad × factorPresentacion`. Las ventas previas a esta funcionalidad quedan como `UNIDAD` / factor 1 sin migración de datos.
 
 ---
 
-# Venta a granel
+## Venta a granel
 
 Productos que **no se venden por unidad entera** — arroz, azúcar, aceite,
 pollo, detergente a granel: el cliente pide "libra y media", "$2000 de
 aceite", "media libra de fríjol".
 
-### Principio
+#### Principio
 
 Mismo criterio que la caja: **un producto, un stock, en la unidad más chica.**
 
@@ -165,7 +205,7 @@ Mismo criterio que la caja: **un producto, un stock, en la unidad más chica.**
   **`oz = 31,25 g`**, `L = 1000 ml`.
 - Granel y caja son **excluyentes**.
 
-### En la caja
+#### En la caja
 
 La línea del carrito de un producto granel trae dos modos:
 
@@ -178,7 +218,7 @@ En la BD: `venta.presentacion = 'GRANEL'`, `cantidad` en g/ml,
 `factorPresentacion = 1`, precio/costo unitarios por unidad base, `total` =
 lo efectivamente cobrado.
 
-### Códigos de barras internos
+#### Códigos de barras internos
 
 Para productos sin código de fábrica (granel, pan, artesanales): botón
 **"Generar"** en el formulario de producto (EAN-13 con prefijo 2, reservado
@@ -189,22 +229,22 @@ Detalle completo en [`FEATURE-GRANEL.md`](FEATURE-GRANEL.md).
 
 ---
 
-# Asistente conversacional (IA)
+## Asistente conversacional (IA)
 
 El backend expone un asistente de chat (`POST /api/chat`, `DELETE /api/chat/historial`) integrado en el frontend como un widget flotante disponible en cualquier pantalla autenticada.
 
-### Cómo funciona
+#### Cómo funciona
 
 - Corre sobre **Ollama**, autoalojado, usando el modelo **Qwen3:8B**.
 - El backend se comunica con Ollama mediante su endpoint compatible con OpenAI (`/v1/chat/completions`) usando **tool calling**: el modelo decide qué herramienta ejecutar según el mensaje del usuario.
 - Cada herramienta consulta datos **reales** en MySQL (vía Prisma) — nunca respuestas inventadas por el modelo.
 - Mantiene **contexto conversacional**: recuerda el último producto/consulta y resuelve preguntas de seguimiento ("¿y el menos?", "¿y cuánto queda?") sin perder el hilo. Los rankings pueden voltearse (más ↔ menos) dentro del mismo eje (ventas o rentabilidad) de forma determinista, sin volver a invocar al modelo cuando la continuación es inequívoca.
 
-### Crear productos
+#### Crear productos
 
 Al escribir «crear producto», el asistente pide los datos uno por uno y muestra un resumen. El producto se crea solo al confirmar, con los mismos permisos que el formulario de Inventario. No usa el modelo de lenguaje.
 
-### Herramientas disponibles
+#### Herramientas disponibles
 
 | Herramienta | Qué responde |
 |---|---|
@@ -220,7 +260,7 @@ Al escribir «crear producto», el asistente pide los datos uno por uno y muestr
 
 ---
 
-# Motor de predicción de demanda
+## Motor de predicción de demanda
 
 El motor prueba varios modelos en cascada por cada predicción, del más específico al más genérico. Ningún paso bloquea el flujo: si uno falla o no aplica, cae automáticamente al siguiente.
 
@@ -237,7 +277,7 @@ Actualmente el motor se encuentra integrado al botón **Generar Predicción** de
 
 ---
 
-# Base de datos
+## Base de datos
 
 El proyecto utiliza una única base MySQL llamada:
 
@@ -247,7 +287,7 @@ ai_inventory
 
 En ella conviven dos esquemas independientes:
 
-### Aplicación
+#### Aplicación
 
 - User (incluye código y expiración de verificación de correo / recuperación de contraseña)
 - Pyme
@@ -259,7 +299,7 @@ En ella conviven dos esquemas independientes:
 - Prediccion
 - Mensaje (mensajería interna, personal o por rol)
 
-### Motor IA
+#### Motor IA
 
 - productos
 - bodegas
@@ -273,7 +313,7 @@ Esto permite mantener desacoplada la lógica del backend y la del motor de IA.
 
 ---
 
-# Roles y permisos
+## Roles y permisos
 
 Cada miembro de una PYME tiene un rol (o varios combinados) que determina qué puede hacer. El dueño (`OWNER`) tiene acceso total; los demás roles son acumulables — un miembro puede ser, por ejemplo, Vendedor + Analista a la vez.
 
@@ -299,11 +339,27 @@ La idea es que Ventas sea la única pantalla protagonista para un Vendedor, e In
 
 ---
 
-# Docker
+## Requisitos
+
+- Docker Desktop
+- Git
+- (Opcional) GPU NVIDIA + NVIDIA Container Toolkit, para acelerar Qwen3:8B en Ollama
+
+o, para desarrollo:
+
+- Node.js 18+
+- Python 3.10+
+- MySQL 8+
+- Ollama instalado localmente con el modelo configurado, para el asistente conversacional
+- (Opcional) Cuenta de Gmail con [App Password](https://myaccount.google.com/apppasswords), para que funcionen la verificación de correo y la recuperación de contraseña
+
+---
+
+## Docker
 
 Todo el sistema puede ejecutarse mediante Docker Compose.
 
-### Servicios
+#### Servicios
 
 | Servicio | Origen | Puerto host (default) |
 |---|---|---|
@@ -317,7 +373,7 @@ MySQL, Ollama y el motor de predicción solo se pueden abrir desde el propio equ
 
 El servicio `ollama` está configurado para usar **GPU NVIDIA** (`deploy.resources.reservations.devices`, `driver: nvidia`) cuando el host dispone de **NVIDIA Container Toolkit**. En Docker Desktop (Windows/Mac) con soporte GPU habilitado funciona sin pasos adicionales; en Linux es necesario tener el toolkit instalado.
 
-## Variables del `.env` de la raíz
+### Variables del `.env` de la raíz
 
 Docker Compose lee un archivo `.env` en la **raíz** del proyecto (distinto del `backend/.env` de desarrollo local). No se sube al repositorio.
 
@@ -340,7 +396,7 @@ Docker Compose lee un archivo `.env` en la **raíz** del proyecto (distinto del 
 
 `MYSQL_ROOT_PASSWORD` y `MYSQL_PASSWORD` van dentro de una URL de conexión: usa solo letras y números. Sin las tres variables obligatorias, cualquier comando `docker compose` (también `ps`, `logs` o `down`) se detiene con un mensaje.
 
-## Primer arranque
+### Primer arranque
 
 Para una instalación nueva. Si ya tienes datos de una versión anterior, sigue [Actualizar una instalación existente](#actualizar-una-instalación-existente).
 
@@ -364,7 +420,12 @@ docker compose -f docker-compose.yml -f docker-compose.sin-gpu.yml up -d --build
 
 Al iniciar: el contenedor `ollama` descarga los modelos `qwen3:8b` y `qwen3-embedding:0.6b` (una sola vez; se conservan en el volumen `ollama_data` entre reinicios), y el contenedor `backend` aplica el esquema de Prisma y siembra datos de ejemplo automáticamente (`npx prisma db push && npm run seed`) antes de arrancar. No se requieren pasos manuales adicionales.
 
-## Actualizar una instalación existente
+### Actualizar una instalación existente
+
+<details>
+<summary><b>Pasos para cambiar las claves de una versión anterior sin perder datos</b></summary>
+
+<br>
 
 Las variables `MYSQL_*` solo se aplican cuando MySQL crea su volumen. En una instalación anterior, las claves guardadas siguen siendo `root/root` y `pymes/pymes123`, y el backend no podrá conectar hasta cambiarlas. Estos pasos conservan los datos. Ejecútalos en orden, desde la raíz del proyecto, en Windows PowerShell; si uno falla, no sigas.
 
@@ -462,7 +523,9 @@ Luego impórtala, escribiendo la clave de `root` que esté vigente, y repite el 
 docker exec -it inventario_mysql mysql -uroot -p ai_inventory -e 'source /tmp/respaldo.sql'
 ```
 
-## Usar el Ollama de otro equipo
+</details>
+
+### Usar el Ollama de otro equipo
 
 Ollama **no pide contraseña**: quien llegue al puerto puede usar y borrar sus modelos. Ábrelo solo en una red de confianza y nunca hacia Internet.
 
@@ -480,9 +543,9 @@ docker compose up -d --build --no-deps mysql ml-service backend frontend
 
 ---
 
-# Desarrollo local
+## Desarrollo local
 
-## Frontend
+### Frontend
 
 ```bash
 cd frontend
@@ -492,7 +555,7 @@ npm run dev
 
 ---
 
-## Backend
+### Backend
 
 ```bash
 cd backend
@@ -529,7 +592,7 @@ El servicio `backend` en `docker-compose.yml` las toma de un `.env` en la **raí
 
 ---
 
-## ML Service
+### ML Service
 
 ```bash
 cd ml-service
@@ -547,9 +610,12 @@ Para usar el MySQL de Docker, define `DB_HOST=localhost`, `DB_PORT=3307`, `DB_US
 
 ---
 
-# Estado actual del proyecto
+## Estado actual del proyecto
 
-## Completado
+<details>
+<summary><b>Completado</b></summary>
+
+<br>
 
 - Autenticación con verificación de correo al registrarse y recuperación de contraseña por código.
 - Gestión de PYMES multi-sede, con salida voluntaria de un miembro invitado sin depender del dueño.
@@ -570,34 +636,20 @@ Para usar el MySQL de Docker, define `DB_HOST=localhost`, `DB_PORT=3307`, `DB_US
 - Despliegue mediante Docker (incluye Ollama con soporte GPU).
 - Predicción desde la interfaz web.
 
+</details>
+
 ---
 
-# Trabajo futuro
+## Trabajo futuro
 
 - Seguir mejorando la precisión del modelo con histórico real y propio de las PYMES que usen la app (sigue siendo la mejora de fondo más importante — ver conclusión en [`ml-service/retrain/RESULTADOS.md`](ml-service/retrain/RESULTADOS.md)).
 - Feriados y promociones reales de Latam para el modelo Store Sales V2 (hoy quedan con placeholder neutro, no hay tabla poblada en el esquema real).
 - Reportes avanzados y analítica de negocio.
-- Tests automatizados para el resto del backend (hoy solo hay pruebas puntuales del asistente de chat, sin `npm test` configurado).
+- Pruebas automatizadas del frontend (hoy se prueban el backend y el servicio de predicción).
 
 ---
 
-# Requisitos
-
-- Docker Desktop
-- Git
-- (Opcional) GPU NVIDIA + NVIDIA Container Toolkit, para acelerar Qwen3:8B en Ollama
-
-o, para desarrollo:
-
-- Node.js 18+
-- Python 3.10+
-- MySQL 8+
-- Ollama instalado localmente con el modelo configurado, para el asistente conversacional
-- (Opcional) Cuenta de Gmail con [App Password](https://myaccount.google.com/apppasswords), para que funcionen la verificación de correo y la recuperación de contraseña
-
----
-
-# Mi rol
+## Mi rol
 
 **Ney Salazar ([@ney1x](https://github.com/ney1x))** — desarrollador principal. Diseñé y programé la aplicación de punta a punta:
 
@@ -607,7 +659,7 @@ o, para desarrollo:
 - **Asistente conversacional** (Ollama + tool calling) e integración con el servicio de predicción (FastAPI + LightGBM).
 - **Infraestructura**: Docker Compose con GPU para Ollama, tests y CI con GitHub Actions.
 
-# Autores
+## Autores
 
 Ney Salazar (desarrollo principal), Adriano Aragon, Santiago Perez, Pablo Arrieta
 
